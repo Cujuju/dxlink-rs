@@ -41,11 +41,12 @@ async fn order_book_respects_the_requested_depth() {
         ..DomAcceptConfig::default()
     });
 
-    // The server may send one snapshot with its default depth before it applies ours.
+    // A snapshot with the default depth can be queued before the server applies ours.
     let (bids, asks) = timeout(RESPONSE_LIMIT, async {
         loop {
             let (bids, asks) = rx.recv().await.expect("book closed");
-            if book.config().depth_limit == Some(DEPTH_LIMIT) {
+            let within_limit = bids.len().max(asks.len()) <= DEPTH_LIMIT as usize;
+            if within_limit && book.config().depth_limit == Some(DEPTH_LIMIT) {
                 return (bids, asks);
             }
         }
@@ -55,7 +56,6 @@ async fn order_book_respects_the_requested_depth() {
     let (bids, asks) = (prices(&bids), prices(&asks));
     println!("--- bids {bids:?} asks {asks:?}");
     assert!(!bids.is_empty() && !asks.is_empty());
-    assert!(bids.len().max(asks.len()) <= DEPTH_LIMIT as usize);
     assert!(bids.is_sorted_by(|a, b| a > b), "bids fall away: {bids:?}");
     assert!(asks.is_sorted_by(|a, b| a < b), "asks rise away: {asks:?}");
     assert_no_errors(&errors);
