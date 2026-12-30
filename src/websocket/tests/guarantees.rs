@@ -131,3 +131,51 @@ fn every_token_sent_on_a_connection_is_redacted() {
     assert!(all.contains("<redacted>"));
     assert!(!all.contains("-token"), "{all}");
 }
+
+#[test]
+fn known_error_code_containing_the_auth_token_is_still_final() {
+    let h = Harness::new();
+    h.client.set_auth_token("AUTH");
+    h.client.connect("wss://test/dxlink");
+    let conn = h.connector();
+    conn.fire_open();
+    conn.fire_message(setup_msg("0.1-server", None));
+    conn.fire_message(error_msg(0, "UNAUTHORIZED", "refused"));
+    conn.fire_message(error_msg(0, "AUTH_ODD", "unknown code"));
+    conn.fire_close("bye", true, Some(4001));
+
+    let errors: Vec<_> = h
+        .take_errors()
+        .into_iter()
+        .map(|e| (e.error_type, e.is_final))
+        .collect();
+    assert_eq!(
+        errors,
+        [
+            (ErrorType::Unauthorized, false),
+            (ErrorType::Other("<redacted>_ODD".to_owned()), false),
+            (ErrorType::Unauthorized, true),
+        ]
+    );
+}
+
+#[test]
+fn overlapping_echoed_auth_tokens_are_fully_redacted() {
+    let cases: [(&[&str], &str, &str); 5] = [
+        (&["abc", "abcdef"], "echo abcdef.", "echo <redacted>."),
+        (&["abcd", "cdef"], "echo abcdef.", "echo <redacted>."),
+        (&["aba"], "echo ababa.", "echo <redacted>."),
+        (&["secret", "red"], "echo secret.", "echo <redacted>."),
+        (&["é1", "1é"], "écho é1é.", "écho <redacted>."),
+    ];
+    for (tokens, echoed, expected) in cases {
+        let h = Harness::new();
+        let conn = h.complete_handshake("wss://test/dxlink");
+        for token in tokens {
+            h.client.set_auth_token(token);
+        }
+        conn.fire_message(error_msg(0, "BAD_ACTION", echoed));
+        let messages: Vec<String> = h.take_errors().into_iter().map(|e| e.message).collect();
+        assert_eq!(messages, [expected], "tokens {tokens:?}");
+    }
+}

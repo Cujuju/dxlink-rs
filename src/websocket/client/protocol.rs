@@ -244,7 +244,10 @@ fn parse_wire_error(s: &ClientState, payload: &Map<String, Value>) -> DXLinkErro
     let error_type = payload
         .get("error")
         .and_then(Value::as_str)
-        .map(|error| ErrorType::from_wire(&s.redact(error)))
+        .map(|error| match ErrorType::from_wire(error) {
+            ErrorType::Other(code) => ErrorType::Other(s.redact(&code)),
+            known => known,
+        })
         .unwrap_or(ErrorType::Unknown);
     let message = payload
         .get("message")
