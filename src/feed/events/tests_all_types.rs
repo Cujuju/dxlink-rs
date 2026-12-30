@@ -7,6 +7,9 @@ use serde_json::{Map, Value, json};
 use super::*;
 use crate::feed::FeedEvent;
 
+/// Second wire names for a field; the payloads use the first.
+const ALTERNATE_WIRE_NAMES: [&str; 2] = ["VWAP", "orderSide"];
+
 fn assert_full_decode(event_type: EventType, raw: Value, expected: MarketEvent) {
     let map: Map<String, Value> = raw
         .as_object()
@@ -22,8 +25,7 @@ fn assert_full_decode(event_type: EventType, raw: Value, expected: MarketEvent) 
         );
     }
     for field in &declared {
-        let is_alt_vwap = event_type == EventType::Candle && *field == "VWAP";
-        if !is_alt_vwap {
+        if !ALTERNATE_WIRE_NAMES.contains(field) {
             assert!(
                 wire_keys.contains(field),
                 "{event_type}: declared field `{field}` not covered by test payload"
@@ -409,7 +411,7 @@ fn decode_all_17_event_types_with_distinct_values() {
                 "sequence": 15005, "source": "NTV", "action": "NEW", "actionTime": 15006,
                 "orderId": 15007, "auxOrderId": 15008, "price": 5200.25, "size": 12.0,
                 "executedSize": 3.0, "count": 15009, "exchangeCode": "M",
-                "orderSide": "BUY", "scope": "ORDER", "tradeId": 15010,
+                "side": "BUY", "scope": "ORDER", "tradeId": 15010,
                 "tradePrice": 5200.0, "tradeSize": 2.0, "marketMaker": "MM1",
             }),
             MarketEvent::Order(Order {
@@ -446,7 +448,7 @@ fn decode_all_17_event_types_with_distinct_values() {
                 "sequence": 16005, "source": "ISE", "action": "MODIFY", "actionTime": 16006,
                 "orderId": 16007, "auxOrderId": 16008, "price": 1.45, "size": 25.0,
                 "executedSize": 5.0, "count": 16009, "exchangeCode": "I",
-                "orderSide": "SELL", "scope": "ORDER", "tradeId": 16010,
+                "side": "SELL", "scope": "ORDER", "tradeId": 16010,
                 "tradePrice": 1.4, "tradeSize": 4.0, "spreadSymbol": "=-.SPX1+.SPX2",
             }),
             MarketEvent::SpreadOrder(SpreadOrder {
@@ -483,7 +485,7 @@ fn decode_all_17_event_types_with_distinct_values() {
                 "sequence": 17005, "source": "GLBX", "action": "EXECUTE", "actionTime": 17006,
                 "orderId": 17007, "auxOrderId": 17008, "price": 18500.5, "size": 40.0,
                 "executedSize": 10.0, "count": 17009, "exchangeCode": "G",
-                "orderSide": "BUY", "scope": "ORDER", "tradeId": 17010,
+                "side": "BUY", "scope": "ORDER", "tradeId": 17010,
                 "tradePrice": 18500.25, "tradeSize": 5.0, "marketMaker": "MM2",
                 "icebergPeakSize": 5.0, "icebergHiddenSize": 35.0,
                 "icebergExecutedSize": 15.0, "icebergType": "SYNTHETIC",

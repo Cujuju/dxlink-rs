@@ -258,3 +258,20 @@ fn event_flags_constants_match_protocol() {
     assert_eq!(event_flags::SNAPSHOT_SNIP, 16);
     assert_eq!(event_flags::SNAPSHOT_MODE, 64);
 }
+
+#[test]
+fn order_side_is_read_under_both_wire_names() {
+    for event_type in ["Order", "SpreadOrder", "AnalyticOrder"] {
+        for wire_name in ["side", "orderSide"] {
+            let mut order = json!({ "eventType": event_type, "eventSymbol": "AAPL" });
+            order[wire_name] = json!("BUY");
+            let side = match MarketEvent::try_from(&feed_event(order)).unwrap() {
+                MarketEvent::Order(o) => o.order_side,
+                MarketEvent::SpreadOrder(o) => o.order_side,
+                MarketEvent::AnalyticOrder(o) => o.order_side,
+                other => panic!("unexpected {other:?}"),
+            };
+            assert_eq!(side.as_deref(), Some("BUY"), "{event_type} {wire_name}");
+        }
+    }
+}
