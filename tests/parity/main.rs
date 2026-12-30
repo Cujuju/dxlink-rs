@@ -166,6 +166,7 @@ async fn execute_steps(
             server.expect_closed(idx).await?;
         } else if let Some(ms) = obj.get("settle").and_then(Value::as_u64) {
             tokio::time::sleep(Duration::from_millis(ms)).await;
+            server.delivery_barrier(idx).await?;
         } else if let Some(ms) = obj.get("idle").and_then(Value::as_u64) {
             server.idle(ms, idx).await?;
         } else {

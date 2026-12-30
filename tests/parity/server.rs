@@ -19,6 +19,7 @@ const STEP_TIMEOUT: Duration = Duration::from_secs(5);
 
 enum ServerCmd {
     SendText(String),
+    Ping,
     Close(Option<CloseFrame>),
     Terminate,
 }
@@ -27,6 +28,8 @@ struct ConnEntry {
     frames: Vec<Value>,
     unconsumed: VecDeque<Value>,
     closed: bool,
+    pings_sent: usize,
+    pongs_received: usize,
     cmd_tx: mpsc::UnboundedSender<ServerCmd>,
     notify: Arc<Notify>,
 }
@@ -220,6 +223,36 @@ impl ScriptedServer {
         .map_err(|_| self.timeout_err(step, "expectClosed"))
     }
 
+    /// Waits until the client has handled every frame sent so far, or the connection has closed.
+    /// The client delivers each message before it reads the next frame, so a pong proves delivery.
+    pub(crate) async fn delivery_barrier(&self, step: usize) -> Result<(), String> {
+        let Some(entry) = &self.current else {
+            return Ok(());
+        };
+        let (notify, target) = {
+            let mut g = entry.lock().unwrap();
+            if g.closed || g.cmd_tx.send(ServerCmd::Ping).is_err() {
+                return Ok(());
+            }
+            g.pings_sent += 1;
+            (Arc::clone(&g.notify), g.pings_sent)
+        };
+        timeout(STEP_TIMEOUT, async {
+            loop {
+                let notified = notify.notified();
+                {
+                    let g = entry.lock().unwrap();
+                    if g.closed || g.pongs_received >= target {
+                        return;
+                    }
+                }
+                notified.await;
+            }
+        })
+        .await
+        .map_err(|_| self.timeout_err(step, "settle"))
+    }
+
     pub(crate) async fn idle(&self, ms: u64, step: usize) -> Result<(), String> {
         let keepalive = self.shared.lock().unwrap().keepalive;
         let deadline = Instant::now() + Duration::from_millis(ms);
@@ -277,6 +310,8 @@ async fn accept_conn(stream: TcpStream, sh: Arc<Mutex<Shared>>) {
         frames: Vec::new(),
         unconsumed: VecDeque::new(),
         closed: false,
+        pings_sent: 0,
+        pongs_received: 0,
         cmd_tx,
         notify: Arc::clone(&notify),
     }));
@@ -301,6 +336,7 @@ async fn run_connection(
             biased;
             cmd = cmd_rx.recv() => match cmd {
                 Some(ServerCmd::SendText(t)) => if ws.send(Message::Text(t.into())).await.is_err() { break; },
+                Some(ServerCmd::Ping) => { let _ = ws.send(Message::Ping(Vec::new().into())).await; }
                 Some(ServerCmd::Close(f)) => { let _ = ws.send(Message::Close(f)).await; }
                 Some(ServerCmd::Terminate) | None => { drop(ws); break; }
             },
@@ -318,7 +354,11 @@ async fn run_connection(
                     notify.notify_waiters();
                 }
                 Some(Ok(Message::Ping(d))) => { let _ = ws.send(Message::Pong(d)).await; }
-                Some(Ok(Message::Pong(_) | Message::Binary(_) | Message::Frame(_))) => {}
+                Some(Ok(Message::Pong(_))) => {
+                    entry.lock().unwrap().pongs_received += 1;
+                    notify.notify_waiters();
+                }
+                Some(Ok(Message::Binary(_) | Message::Frame(_))) => {}
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
             }
         }
