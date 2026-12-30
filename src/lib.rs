@@ -1,7 +1,18 @@
 //! Unofficial Rust client for the dxLink WebSocket protocol, matching the services and lifecycle
 //! of dxFeed's `@dxfeed/dxlink-api`. Not affiliated with or endorsed by dxFeed.
 //!
-//! Add it with `cargo add dxlink-rs` and import it as `dxlink_rs`.
+//! **Early alpha.** It has unit tests and a parity suite that replays sessions recorded from
+//! `@dxfeed/dxlink-api` 0.10.0, but no real application has used it yet. The API may change between
+//! releases.
+//!
+//! Cargo only selects a pre-release when you name it, so pin the exact version:
+//!
+//! ```toml
+//! [dependencies]
+//! dxlink-rs = "=0.4.0-alpha.1"
+//! ```
+//!
+//! Import it as `dxlink_rs`.
 //!
 //! This project began as a fork of [joaquinbejar/DXlink](https://github.com/joaquinbejar/DXlink),
 //! published as the `dxlink` crate. To move from `dxlink` 0.3, see
@@ -135,6 +146,13 @@
 //!     client
 //! }
 //! ```
+//!
+//! ## Known issues
+//!
+//! - An auth token that the server echoes in an error can be partly visible when it starts with
+//!   another token sent on the same connection
+//!   ([#2](https://github.com/Cujuju/dxlink-rs/issues/2)).
+//! - An error code that contains the auth token is reported as `ErrorType::Other` (same issue).
 //!
 //! ## Cargo features
 //!

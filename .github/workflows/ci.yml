@@ -57,6 +57,16 @@ jobs:
         working-directory: tests/parity
       - run: cargo test --test parity --all-features
 
+  # Builds the crate from its packaged files, as crates.io users get it. Uploads nothing.
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo package --list -p dxlink-rs
+      - run: cargo publish --dry-run -p dxlink-rs --all-features
+
   # RustSec advisory scan. Cargo.lock is deliberately not committed for this
   # library, so the graph is resolved fresh here: this is what a consumer
   # actually gets, not a snapshot pinned months ago.
