@@ -133,8 +133,8 @@ define_event! {
         count: i64 => "count",
         /// Order exchange code.
         exchange_code: str => "exchangeCode",
-        /// Order side (`BUY`, `SELL`, `UNDEFINED`).
-        order_side: str => "orderSide",
+        /// Order side (`BUY`, `SELL`, `UNDEFINED`). Servers send `side`; the published spec says `orderSide`.
+        order_side: str => "side" | "orderSide",
         /// Order scope (`COMPOSITE`, `REGIONAL`, `AGGREGATE`, `ORDER`).
         scope: str => "scope",
         /// Associated trade identifier.
@@ -183,8 +183,8 @@ define_event! {
         count: i64 => "count",
         /// Order exchange code.
         exchange_code: str => "exchangeCode",
-        /// Order side (`BUY`, `SELL`, `UNDEFINED`).
-        order_side: str => "orderSide",
+        /// Order side (`BUY`, `SELL`, `UNDEFINED`). Servers send `side`; the published spec says `orderSide`.
+        order_side: str => "side" | "orderSide",
         /// Order scope (`COMPOSITE`, `REGIONAL`, `AGGREGATE`, `ORDER`).
         scope: str => "scope",
         /// Associated trade identifier.
@@ -233,8 +233,8 @@ define_event! {
         count: i64 => "count",
         /// Order exchange code.
         exchange_code: str => "exchangeCode",
-        /// Order side (`BUY`, `SELL`, `UNDEFINED`).
-        order_side: str => "orderSide",
+        /// Order side (`BUY`, `SELL`, `UNDEFINED`). Servers send `side`; the published spec says `orderSide`.
+        order_side: str => "side" | "orderSide",
         /// Order scope (`COMPOSITE`, `REGIONAL`, `AGGREGATE`, `ORDER`).
         scope: str => "scope",
         /// Associated trade identifier.
