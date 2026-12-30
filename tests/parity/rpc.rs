@@ -3,8 +3,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use dxlink::core::{DXLinkClient, LogLevel};
-use dxlink::rpc::{CallOptions, RpcError, RpcOptions, RpcService};
+use dxlink_rs::core::{DXLinkClient, LogLevel};
+use dxlink_rs::rpc::{CallOptions, RpcError, RpcOptions, RpcService};
 use futures_util::{Stream, StreamExt};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};

@@ -1,17 +1,17 @@
 [package]
-name = "dxlink-build-tests"
+name = "dxlink-rs-build-tests"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 publish = false
 
 [dependencies]
-dxlink = { path = "..", features = ["protobuf"] }
+dxlink-rs = { path = "..", features = ["protobuf"] }
 prost = "0.14"
 prost-reflect = { version = "0.16", features = ["derive"] }
 
 [build-dependencies]
-dxlink-build = { path = "../dxlink-build" }
+dxlink-rs-build = { path = "../dxlink-rs-build" }
 prost = "0.14"
 prost-build = "0.14"
 prost-reflect-build = "0.16"

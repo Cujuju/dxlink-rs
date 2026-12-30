@@ -8,8 +8,8 @@ use std::env;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use dxlink::feed::events::{EventType, MarketEvent};
-use dxlink::{
+use dxlink_rs::feed::events::{EventType, MarketEvent};
+use dxlink_rs::{
     ClientConfig, DXLinkClient, DXLinkError, DXLinkFeed, DXLinkWebSocketClient, FeedAcceptConfig,
     FeedContract, FeedDataFormat, FeedOptions, FeedSubscription, StreamPolicy,
 };

@@ -1,14 +1,14 @@
 use std::collections::BTreeMap;
 
-use dxlink::core::{
+use dxlink_rs::core::{
     AuthState, ChannelMessage, ChannelState, ConnectionDetails, ConnectionState, DXLinkError,
 };
-use dxlink::dom::{DomConfig, DomOrder};
-use dxlink::feed::{FeedConfig, FeedEvent};
-use dxlink::indichart::{
+use dxlink_rs::dom::{DomConfig, DomOrder};
+use dxlink_rs::feed::{FeedConfig, FeedEvent};
+use dxlink_rs::indichart::{
     IndiChartCandle, IndicatorParameterMeta, IndicatorResults, IndicatorState,
 };
-use dxlink::rpc::RpcError;
+use dxlink_rs::rpc::RpcError;
 use serde_json::{Map, Number, Value, json};
 
 pub(crate) fn conn_state_str(s: ConnectionState) -> &'static str {

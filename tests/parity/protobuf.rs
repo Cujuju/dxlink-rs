@@ -4,9 +4,9 @@ use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 
-use dxlink::core::{DXLinkClient, LogLevel};
-use dxlink::protobuf::{DynamicService, ProtobufError, ServiceOptions};
-use dxlink::rpc::{CallOptions, RpcError};
+use dxlink_rs::core::{DXLinkClient, LogLevel};
+use dxlink_rs::protobuf::{DynamicService, ProtobufError, ServiceOptions};
+use dxlink_rs::rpc::{CallOptions, RpcError};
 use futures_util::{Stream, StreamExt};
 use prost::Message as _;
 use prost_reflect::{DescriptorPool, DynamicMessage, SerializeOptions};

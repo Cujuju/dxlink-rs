@@ -1,4 +1,7 @@
-# Migrating from 0.3 to 0.4
+# Migrating from `dxlink` 0.3 to `dxlink-rs` 0.4
+
+In `Cargo.toml`, replace the `dxlink` dependency with `dxlink-rs`. In code, import `dxlink_rs`
+instead of `dxlink`.
 
 Version 0.4 replaces the 0.3 modules (`client`, `connection`, `error`, `events`, `messages`,
 `utils`) with a layered API matching `@dxfeed/dxlink-api`: `core`, `websocket`, `feed`, `dom`,
@@ -38,15 +41,15 @@ keepalive. Do slow work on a `FeedEventStream`, or hand the events to your own t
 | `client.pending_response_count()` | No replacement (operations are non-blocking state transitions, not request/response futures) |
 | `DXLinkError` (enum) / `DXLinkResult<T>` | `DXLinkError` (struct with `error_type: ErrorType`, `message`, `close_code`, `is_final`) |
 | `DXLinkError::is_terminal()` | `err.is_final` |
-| `EventType` / `ALL_EVENT_TYPES` | `dxlink::feed::events::EventType` / `EventType::ALL` (all 17 protocol types) |
+| `EventType` / `ALL_EVENT_TYPES` | `dxlink_rs::feed::events::EventType` / `EventType::ALL` (all 17 protocol types) |
 | `EventType::from_wire_name(s)` | `s.parse::<EventType>()` |
 | `EventType::compact_fields()` | `event_type.fields()` |
-| `MarketEvent` and `events::*Event` structs | `dxlink::feed::events::MarketEvent` and `Quote`, `Trade`, `Candle`, etc. (fields are `Option<_>`, absent means `None`; convert via `MarketEvent::try_from(&feed_event)`) |
-| `FeedSubscription` | `dxlink::FeedSubscription` (adds `::new`, `::time_series`, `::indexed` constructors) |
-| `connection::WebSocketConnection`, `KeepAliveSender`, `DEFAULT_CONNECT_TIMEOUT` | `dxlink::websocket::{WebSocketConnector, DefaultWebSocketConnector, ConnectorOptions}` |
-| `messages::*` wire structs | `dxlink::websocket::WireMessage` and `dxlink::ChannelMessage` (internal protocol frames are no longer public structs) |
+| `MarketEvent` and `events::*Event` structs | `dxlink_rs::feed::events::MarketEvent` and `Quote`, `Trade`, `Candle`, etc. (fields are `Option<_>`, absent means `None`; convert via `MarketEvent::try_from(&feed_event)`) |
+| `FeedSubscription` | `dxlink_rs::FeedSubscription` (adds `::new`, `::time_series`, `::indexed` constructors) |
+| `connection::WebSocketConnection`, `KeepAliveSender`, `DEFAULT_CONNECT_TIMEOUT` | `dxlink_rs::websocket::{WebSocketConnector, DefaultWebSocketConnector, ConnectorOptions}` |
+| `messages::*` wire structs | `dxlink_rs::websocket::WireMessage` and `dxlink_rs::ChannelMessage` (internal protocol frames are no longer public structs) |
 | `CompactData`, `parse_compact_data`, `try_parse_compact_data` | No replacement; `DXLinkFeed` decodes `FULL` and `COMPACT` frames internally into `FeedEvent` |
-| `EventCallback` | `dxlink::feed::FeedEventListener` |
+| `EventCallback` | `dxlink_rs::feed::FeedEventListener` |
 
 ## What has no replacement
 
@@ -92,8 +95,8 @@ client.disconnect().await?;
 
 ```rust,ignore
 use std::collections::BTreeMap;
-use dxlink::feed::events::{EventType, MarketEvent};
-use dxlink::{
+use dxlink_rs::feed::events::{EventType, MarketEvent};
+use dxlink_rs::{
     ClientConfig, DXLinkClient, DXLinkFeed, DXLinkWebSocketClient, FeedAcceptConfig,
     FeedContract, FeedDataFormat, FeedOptions, FeedSubscription, StreamPolicy,
 };

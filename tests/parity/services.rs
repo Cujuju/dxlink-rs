@@ -2,12 +2,14 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use dxlink::core::LogLevel;
-use dxlink::dom::{DXLinkDepthOfMarket, DomAcceptConfig, DomDataFormat, DomOptions, DomParameters};
-use dxlink::feed::{
+use dxlink_rs::core::LogLevel;
+use dxlink_rs::dom::{
+    DXLinkDepthOfMarket, DomAcceptConfig, DomDataFormat, DomOptions, DomParameters,
+};
+use dxlink_rs::feed::{
     DXLinkFeed, FeedAcceptConfig, FeedContract, FeedDataFormat, FeedOptions, FeedSubscription,
 };
-use dxlink::indichart::{
+use dxlink_rs::indichart::{
     DXLinkIndiChart, IndiChartAcceptConfig, IndiChartDataFormat, IndiChartIndicator,
     IndiChartSubscription, IndicatorsParameters,
 };

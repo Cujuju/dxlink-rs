@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use dxlink::feed::events::event_flags::{SNAPSHOT_BEGIN, SNAPSHOT_END};
-use dxlink::feed::events::{EventType, MarketEvent};
-use dxlink::{
+use dxlink_rs::feed::events::event_flags::{SNAPSHOT_BEGIN, SNAPSHOT_END};
+use dxlink_rs::feed::events::{EventType, MarketEvent};
+use dxlink_rs::{
     ClientConfig, DXLinkClient, DXLinkFeed, DXLinkWebSocketClient, FeedAcceptConfig, FeedContract,
     FeedDataFormat, FeedOptions, FeedSubscription, StreamPolicy,
 };
@@ -43,7 +43,7 @@ fn fast_feed_options() -> FeedOptions {
     }
 }
 
-async fn collect_typed(stream: &mut dxlink::FeedEventStream, wanted: usize) -> Vec<MarketEvent> {
+async fn collect_typed(stream: &mut dxlink_rs::FeedEventStream, wanted: usize) -> Vec<MarketEvent> {
     let mut out = Vec::new();
     let deadline = tokio::time::Instant::now() + WAIT;
     while out.len() < wanted {

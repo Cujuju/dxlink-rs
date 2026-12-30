@@ -1,11 +1,24 @@
-# dxlink
+# dxlink-rs
 
-Rust client for the DXLink WebSocket protocol.
+Unofficial Rust client for the dxLink WebSocket protocol, matching the services and lifecycle
+of dxFeed's `@dxfeed/dxlink-api`. Not affiliated with or endorsed by dxFeed.
 
-This repository is a fork of [joaquinbejar/DXlink](https://github.com/joaquinbejar/DXlink)
-(MIT, original author Joaquín Béjar García). Version 0.4 replaces the 0.3 API with a client
-matching the official `@dxfeed/dxlink-api` services and lifecycle. See
-[docs/migration-0.4.md](docs/migration-0.4.md) when upgrading from 0.3.
+**Early alpha.** It has unit tests and a parity suite that replays sessions recorded from
+`@dxfeed/dxlink-api` 0.10.0, but no real application has used it yet. The API may change between
+releases.
+
+Cargo only selects a pre-release when you name it, so pin the exact version:
+
+```toml
+[dependencies]
+dxlink-rs = "=0.4.0-alpha.1"
+```
+
+Import it as `dxlink_rs`.
+
+This project began as a fork of [joaquinbejar/DXlink](https://github.com/joaquinbejar/DXlink),
+published as the `dxlink` crate. To move from `dxlink` 0.3, see
+[docs/migration-0.4.md](docs/migration-0.4.md).
 
 ## What it covers
 
@@ -19,15 +32,15 @@ matching the official `@dxfeed/dxlink-api` services and lifecycle. See
   `DXLinkIndiChart`.
 - **RPC** (`rpc`): unary, server-streaming, and bidirectional-streaming `CHANNEL_DATA` calls
   via `RpcService`.
-- **Protobuf RPC** (`protobuf` cargo feature, `dxlink::protobuf` module) and the `dxlink-build`
+- **Protobuf RPC** (`protobuf` cargo feature, `dxlink_rs::protobuf` module) and the `dxlink-rs-build`
   workspace crate for generating typed `prost` service clients.
 
 ## Quick start (FEED)
 
 ```rust
 use std::collections::BTreeMap;
-use dxlink::feed::events::{EventType, MarketEvent};
-use dxlink::{
+use dxlink_rs::feed::events::{EventType, MarketEvent};
+use dxlink_rs::{
     ClientConfig, DXLinkClient, DXLinkFeed, DXLinkWebSocketClient, FeedAcceptConfig,
     FeedContract, FeedDataFormat, FeedOptions, FeedSubscription, StreamPolicy,
 };
@@ -80,8 +93,8 @@ Snapshot boundaries are marked by `feed::events::event_flags::SNAPSHOT_BEGIN` an
 `feed::events::event_flags::SNAPSHOT_END`.
 
 ```rust
-use dxlink::feed::events::{MarketEvent, event_flags};
-use dxlink::{
+use dxlink_rs::feed::events::{MarketEvent, event_flags};
+use dxlink_rs::{
     ClientConfig, DXLinkClient, DXLinkFeed, DXLinkWebSocketClient, FeedContract, FeedOptions,
     FeedSubscription, StreamPolicy,
 };
@@ -117,7 +130,7 @@ final `DXLinkError` (`is_final == true`) and stops reconnecting until `connect` 
 again.
 
 ```rust
-use dxlink::{ClientConfig, DXLinkClient, DXLinkWebSocketClient, ErrorType};
+use dxlink_rs::{ClientConfig, DXLinkClient, DXLinkWebSocketClient, ErrorType};
 
 /// The connection lasts as long as the returned client.
 fn connect_and_watch(url: &str) -> DXLinkWebSocketClient {
@@ -136,10 +149,17 @@ fn connect_and_watch(url: &str) -> DXLinkWebSocketClient {
 }
 ```
 
+## Known issues
+
+- An auth token that the server echoes in an error can be partly visible when it starts with
+  another token sent on the same connection
+  ([#2](https://github.com/Cujuju/dxlink-rs/issues/2)).
+- An error code that contains the auth token is reported as `ErrorType::Other` (same issue).
+
 ## Cargo features
 
 - Default features: none. Includes `core`, `websocket`, `feed`, `dom`, `indichart`, and `rpc`.
-- `protobuf`: enables the `dxlink::protobuf` module (`DynamicService`, `ServiceClient`,
+- `protobuf`: enables the `dxlink_rs::protobuf` module (`DynamicService`, `ServiceClient`,
   `MessageStream`) for canonical protobuf JSON over `CHANNEL_DATA`.
 
 ## Minimum supported Rust version
@@ -151,8 +171,8 @@ Rust **1.88**, edition 2024.
 Build, test, format, and lint without Docker:
 
 ```shell
-git clone https://github.com/Cujuju/DXlink
-cd DXlink
+git clone https://github.com/Cujuju/dxlink-rs
+cd dxlink-rs
 cargo build --workspace --all-features
 cargo test --workspace --all-features
 cargo fmt --all --check
@@ -163,20 +183,6 @@ cargo run -p miscellaneous --bin basic
 ## License and credit
 
 MIT License. See the `LICENSE` file for details.
-Based on [joaquinbejar/DXlink](https://github.com/joaquinbejar/DXlink) by Joaquín Béjar García.
+Based on [joaquinbejar/DXlink](https://github.com/joaquinbejar/DXlink) by Joaquín Béjar García, the original author.
 
 License: MIT
-
-<!-- related-projects:start -->
-## Related projects
-
-Repositories by the same author that this project depends on, and repositories that depend on it.
-
-### Used by
-
-| Repository | Description |
-|------------|-------------|
-| [ChainView](https://github.com/joaquinbejar/ChainView) | Terminal UI for option chains, Greeks and volatility; uses dxlink to stream real-time tastytrade market data. |
-| [tastytrade](https://github.com/joaquinbejar/tastytrade) | Rust library for trading through the tastytrade API; uses dxlink for its real-time market data streaming. |
-
-<!-- related-projects:end -->
