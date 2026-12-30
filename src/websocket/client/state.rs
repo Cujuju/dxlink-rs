@@ -88,10 +88,27 @@ pub(crate) struct ClientState {
 impl ClientState {
     /// Server text with every sent auth token masked, in case the server echoes one back.
     pub(crate) fn redact(&self, text: &str) -> String {
-        self.sent_tokens
-            .iter()
-            .filter(|token| !token.is_empty())
-            .fold(text.to_owned(), |text, token| text.replace(token, REDACTED))
+        let mut redacted = String::with_capacity(text.len());
+        let mut masked_until = 0;
+        // Match against the original text, so overlapping tokens are masked as one span.
+        for (start, ch) in text.char_indices() {
+            let match_end = self
+                .sent_tokens
+                .iter()
+                .filter(|token| !token.is_empty() && text[start..].starts_with(token.as_str()))
+                .map(|token| start + token.len())
+                .max();
+            if let Some(end) = match_end {
+                if start >= masked_until {
+                    redacted.push_str(REDACTED);
+                }
+                masked_until = masked_until.max(end);
+            }
+            if start >= masked_until {
+                redacted.push(ch);
+            }
+        }
+        redacted
     }
 
     /// Whether the server has authorized this connection, so channels can be requested.

@@ -147,13 +147,6 @@
 //! }
 //! ```
 //!
-//! ## Known issues
-//!
-//! - An auth token that the server echoes in an error can be partly visible when it starts with
-//!   another token sent on the same connection
-//!   ([#2](https://github.com/Cujuju/dxlink-rs/issues/2)).
-//! - An error code that contains the auth token is reported as `ErrorType::Other` (same issue).
-//!
 //! ## Cargo features
 //!
 //! - Default features: none. Includes `core`, `websocket`, `feed`, `dom`, `indichart`, and `rpc`.
