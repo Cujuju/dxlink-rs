@@ -150,7 +150,7 @@ fn main() {
 
     config
         .service_generator(Box::new(
-            dxlink_build::ServiceGenerator::new().skip_unsupported_methods(true),
+            dxlink_rs_build::ServiceGenerator::new().skip_unsupported_methods(true),
         ))
         .compile_protos(protos, &[] as &[&str])
         .expect("compile protos");

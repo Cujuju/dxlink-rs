@@ -1,0 +1,15 @@
+[package]
+name = "dxlink-rs-build"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+description = "prost-build service generator for typed dxlink-rs protobuf RPC clients"
+repository = "https://github.com/Cujuju/dxlink-rs"
+readme = "README.md"
+keywords = ["dxlink", "dxfeed", "protobuf", "prost", "codegen"]
+categories = ["development-tools::build-utils"]
+include = ["/src/**/*.rs", "/README.md", "/LICENSE"]
+
+[dependencies]
+prost-build = "0.14"

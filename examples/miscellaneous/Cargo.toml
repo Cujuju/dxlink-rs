@@ -3,10 +3,10 @@ name = "miscellaneous"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
-
+publish = false
 
 [dependencies]
-dxlink = { path = "../.." }
+dxlink-rs = { path = "../.." }
 tokio = { version = "1.53", features = ["full"] }
 tracing = "0.1"
 tracing-subscriber = "0.3"

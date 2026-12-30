@@ -1,4 +1,4 @@
-//! Integration tests for `dxlink-build`.
+//! Integration tests for `dxlink-rs-build`.
 
 use std::sync::LazyLock;
 

@@ -2,14 +2,14 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use dxlink::core::{
+use dxlink_rs::core::{
     ChannelMessage, ChannelOptions, ChannelState, DXLinkChannel, DXLinkClient, ErrorType, LogLevel,
 };
-use dxlink::dom::DXLinkDepthOfMarket;
-use dxlink::feed::DXLinkFeed;
-use dxlink::indichart::{DXLinkIndiChart, IndicatorsParameters};
-use dxlink::rpc::{RpcError, RpcService};
-use dxlink::websocket::{ClientConfig, DXLinkWebSocketClient};
+use dxlink_rs::dom::DXLinkDepthOfMarket;
+use dxlink_rs::feed::DXLinkFeed;
+use dxlink_rs::indichart::{DXLinkIndiChart, IndicatorsParameters};
+use dxlink_rs::rpc::{RpcError, RpcService};
+use dxlink_rs::websocket::{ClientConfig, DXLinkWebSocketClient};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::sync::{mpsc, oneshot};

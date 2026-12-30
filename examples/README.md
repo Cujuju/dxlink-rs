@@ -1,6 +1,6 @@
 # DXLink Examples
 
-Examples for the 0.4 `dxlink` API.
+Examples for the `dxlink-rs` API.
 
 ## Running the basic example
 

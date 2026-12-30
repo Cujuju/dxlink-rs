@@ -1,4 +1,4 @@
-# dxlink-build
+# dxlink-rs-build
 
 `prost-build` service generator for typed dxLink protobuf RPC clients.
 
@@ -12,12 +12,12 @@ Messages must implement `prost_reflect::ReflectMessage` (via `prost-reflect-buil
 
 ```toml
 [dependencies]
-dxlink = { git = "https://github.com/Cujuju/DXlink", features = ["protobuf"] }
+dxlink-rs = { version = "0.4", features = ["protobuf"] }
 prost = "0.14"
 prost-reflect = { version = "0.16", features = ["derive"] }
 
 [build-dependencies]
-dxlink-build = { git = "https://github.com/Cujuju/DXlink" }
+dxlink-rs-build = "0.1"
 prost-build = "0.14"
 prost-reflect-build = "0.16"
 ```
@@ -35,7 +35,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     config
         .skip_protoc_run()
-        .service_generator(Box::new(dxlink_build::ServiceGenerator::new()))
+        .service_generator(Box::new(dxlink_rs_build::ServiceGenerator::new()))
         .compile_protos(protos, includes)?;
     Ok(())
 }

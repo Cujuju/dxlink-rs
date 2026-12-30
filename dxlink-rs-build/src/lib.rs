@@ -46,7 +46,7 @@ impl prost_build::ServiceGenerator for ServiceGenerator {
             "{allow_doc}\n\
              #[derive(::std::clone::Clone)]\n\
              pub struct {client} {{\n\
-                 inner: ::dxlink::protobuf::ServiceClient,\n\
+                 inner: ::dxlink_rs::protobuf::ServiceClient,\n\
              }}\n\
              {allow_doc}\n\
              impl {client} {{\n\
@@ -54,10 +54,10 @@ impl prost_build::ServiceGenerator for ServiceGenerator {
                  pub const SERVICE_NAME: &'static str = {full_name:?};\n\
                  /// Creates a client bound to `client` and `options`.\n\
                  pub fn new(\n\
-                     client: ::std::sync::Arc<dyn ::dxlink::core::DXLinkClient>,\n\
-                     options: ::dxlink::protobuf::ServiceOptions,\n\
+                     client: ::std::sync::Arc<dyn ::dxlink_rs::core::DXLinkClient>,\n\
+                     options: ::dxlink_rs::protobuf::ServiceOptions,\n\
                  ) -> Self {{\n\
-                     Self {{ inner: ::dxlink::protobuf::ServiceClient::new(client, Self::SERVICE_NAME, options) }}\n\
+                     Self {{ inner: ::dxlink_rs::protobuf::ServiceClient::new(client, Self::SERVICE_NAME, options) }}\n\
                  }}\n"
         );
         for method in &service.methods {
@@ -91,7 +91,7 @@ fn emit_method(full_name: &str, method: &Method, skip_unsupported: bool, buf: &m
             let call = if ss { "server_streaming" } else { "unary" };
             let _ = write!(
                 buf,
-                "    pub fn {fn_name}(&self, request: {req}, options: ::dxlink::rpc::CallOptions) -> ::dxlink::protobuf::MessageStream<{res}> {{\n\
+                "    pub fn {fn_name}(&self, request: {req}, options: ::dxlink_rs::rpc::CallOptions) -> ::dxlink_rs::protobuf::MessageStream<{res}> {{\n\
                          self.inner.{call}({wire:?}, request, options)\n\
                      }}\n"
             );
@@ -99,7 +99,7 @@ fn emit_method(full_name: &str, method: &Method, skip_unsupported: bool, buf: &m
         (true, true) => {
             let _ = write!(
                 buf,
-                "    pub fn {fn_name}(&self, requests: impl ::dxlink::protobuf::Stream<Item = {req}> + ::std::marker::Send + 'static) -> ::dxlink::protobuf::MessageStream<{res}> {{\n\
+                "    pub fn {fn_name}(&self, requests: impl ::dxlink_rs::protobuf::Stream<Item = {req}> + ::std::marker::Send + 'static) -> ::dxlink_rs::protobuf::MessageStream<{res}> {{\n\
                          self.inner.bidi_streaming({wire:?}, requests)\n\
                      }}\n"
             );

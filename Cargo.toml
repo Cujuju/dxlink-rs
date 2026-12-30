@@ -1,30 +1,21 @@
 [package]
-name = "dxlink"
+name = "dxlink-rs"
 version = "0.4.0"
 edition = "2024"
 # Measured, not guessed: 1.87 rejects the let-chains this crate uses.
 # Raising this is a compatibility break for consumers and belongs in release notes.
 rust-version = "1.88"
 license = "MIT"
-description = "Rust client for the DXLink WebSocket protocol: real-time market data from tastytrade/dxFeed"
-repository = "https://github.com/Cujuju/DXlink"
+description = "Unofficial Rust client for the dxLink WebSocket protocol: real-time market data from dxFeed and tastytrade"
+repository = "https://github.com/Cujuju/dxlink-rs"
+readme = "README.md"
+keywords = ["dxlink", "dxfeed", "tastytrade", "market-data", "websocket"]
+categories = ["api-bindings", "asynchronous", "finance"]
+# Tests stay out: the parity suite needs fixtures and Node tooling from the repository.
+include = ["/src/**/*.rs", "/README.md", "/LICENSE"]
 
-include = [
-    "benches/**/*",
-    "src/**/*",
-    "Cargo.toml",
-    "README.md",
-    "LICENSE",
-    "examples/**/*.rs",
-    "tests/**/*.rs",
-    "tests/parity/scenarios/*.json",
-    "tests/parity/golden/*.json",
-    "Makefile",
-    "rust-toolchain.toml",
-    "Draws/**/*.png",
-    "Docker/**/*.Dockerfile",
-    "Docker/**/*.yml",
-]
+[package.metadata.docs.rs]
+all-features = true
 
 [features]
 default = []
@@ -51,7 +42,7 @@ path = "tests/integration/mod.rs"
 
 [workspace]
 members = [
-    "dxlink-build",
-    "dxlink-build-tests",
+    "dxlink-rs-build",
+    "dxlink-rs-build-tests",
     "examples/miscellaneous",
 ]

@@ -1,14 +1,14 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use dxlink::core::DXLinkClient;
-use dxlink::protobuf::ServiceOptions;
-use dxlink::rpc::CallOptions;
-use dxlink::websocket::{ClientConfig, DXLinkWebSocketClient};
-use dxlink_build_tests::acme::v1::{
+use dxlink_rs::core::DXLinkClient;
+use dxlink_rs::protobuf::ServiceOptions;
+use dxlink_rs::rpc::CallOptions;
+use dxlink_rs::websocket::{ClientConfig, DXLinkWebSocketClient};
+use dxlink_rs_build_tests::acme::v1::{
     OrderRequest, OrderResponse, OrderServiceClient, order_request::Meta,
 };
-use dxlink_build_tests::beta::v1::{EchoServiceClient, Ping, Pong};
+use dxlink_rs_build_tests::beta::v1::{EchoServiceClient, Ping, Pong};
 use futures_util::{Sink, SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;

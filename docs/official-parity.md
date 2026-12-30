@@ -18,7 +18,7 @@ protocol and observed behaviour. Never copy or translate official source, commen
 | `indichart` | INDICHART service |
 | `rpc` | CHANNEL_DATA calls |
 | `protobuf` | Protobuf binding, behind the `protobuf` cargo feature |
-| `dxlink-build` (workspace crate) | `prost-build` service generator for typed stubs |
+| `dxlink-rs-build` (workspace crate) | `prost-build` service generator for typed stubs |
 
 The 0.3 modules (`client`, `connection`, `events`, `messages`, `utils`, `error`) are removed.
 
@@ -362,13 +362,13 @@ fn try_stream_stream<…>(&self, method, input: impl Stream<Item = Result<Req, R
 - Responses wait in memory until polled, without a limit. A slow reader of a fast stream should drop
   it or drain it into its own bounded buffer.
 
-## `protobuf` (feature) and `dxlink-build`
+## `protobuf` (feature) and `dxlink-rs-build`
 
 - Payloads are canonical protobuf JSON over `rpc`. The service is the fully qualified name; the
   method is its proto name.
 - `DynamicService::new(client, ServiceDescriptor, ServiceOptions)`: calls by method name with
   `DynamicMessage`; unary, server streaming and bidirectional.
-- `ServiceClient` is the typed layer, for `prost::Message + ReflectMessage` types. `dxlink-build`
+- `ServiceClient` is the typed layer, for `prost::Message + ReflectMessage` types. `dxlink-rs-build`
   implements `prost_build::ServiceGenerator` and emits one struct per service with one method per
   RPC.
 - Client streaming cannot be carried: the protocol has no request half-close. Binding such a service
