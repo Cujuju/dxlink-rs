@@ -123,6 +123,7 @@ async fn unsupported_service_closes_only_its_own_channel() {
     assert_eq!(channel.state(), ChannelState::Closed);
     let rejections = rejections.lock().unwrap();
     println!("--- {rejections:?}");
-    assert_eq!(rejections[0].error_type, ErrorType::BadAction);
+    let rejection = rejections.first().expect("no rejection");
+    assert_eq!(rejection.error_type, ErrorType::BadAction);
     assert_no_errors(&errors);
 }

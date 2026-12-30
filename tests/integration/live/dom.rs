@@ -6,6 +6,8 @@ use tokio::time::timeout;
 use super::*;
 
 const DEPTH_LIMIT: u32 = 3;
+/// Well-formed but unknown. The demo rejects longer names as malformed, with a different error.
+const UNKNOWN_SOURCE: &str = "zzz";
 
 fn open_book(client: &DXLinkWebSocketClient, source: &str) -> DXLinkDepthOfMarket {
     let parameters = DomParameters {
@@ -63,7 +65,7 @@ async fn order_book_respects_the_requested_depth() {
 #[ignore = "needs network access to the dxFeed demo server"]
 async fn unknown_book_source_is_rejected() {
     let (client, errors) = connect_client();
-    let book = open_book(&client, "NO_SUCH_SOURCE");
+    let book = open_book(&client, UNKNOWN_SOURCE);
     let (tx, mut rx) = mpsc::unbounded_channel();
     book.channel().add_error_listener(Box::new(move |err| {
         let _ = tx.send(err.clone());

@@ -149,7 +149,10 @@ async fn order_book_events_form_a_snapshot() {
         .filter_map(|o| o.order_side.as_deref())
         .collect();
     println!("--- {} orders, sides {sides:?}", orders.len());
-    assert!(sides.contains("BUY") && sides.contains("SELL"), "{sides:?}");
+    assert!(
+        sides.contains("BUY") && sides.contains("SELL"),
+        "orders lack a side: {sides:?}"
+    );
     assert_no_errors(&feed_errors);
     assert_no_errors(&errors);
 }
@@ -202,7 +205,8 @@ async fn rejected_subscription_reports_an_error_and_spares_the_channel() {
     {
         let feed_errors = feed_errors.lock().unwrap();
         println!("--- {feed_errors:?}");
-        assert_eq!(feed_errors[0].error_type, ErrorType::BadAction);
+        let rejection = feed_errors.first().expect("no rejection");
+        assert_eq!(rejection.error_type, ErrorType::BadAction);
     }
     assert_eq!(feed.state(), ChannelState::Opened);
     feed.add_subscriptions([FeedSubscription::new("Quote", EQUITY)]);

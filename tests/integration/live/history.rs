@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use dxlink_rs::feed::events::event_flags::{SNAPSHOT_BEGIN, SNAPSHOT_END, SNAPSHOT_SNIP};
 
 use super::feed::assert_server_knows_our_fields;
@@ -21,9 +23,22 @@ async fn candle_history_arrives_as_one_complete_snapshot() {
     };
     let ends = |e: &MarketEvent| flags(e) & (SNAPSHOT_END | SNAPSHOT_SNIP) != 0;
     let events = collect_until(&mut stream, ends).await;
-    println!("--- {} candles", events.len());
+    let begins: Vec<usize> = (0..events.len())
+        .filter(|&i| flags(&events[i]) & SNAPSHOT_BEGIN != 0)
+        .collect();
+    let mut seen = HashSet::new();
+    let repeats: Vec<usize> = (0..events.len())
+        .filter(|&i| matches!(&events[i], MarketEvent::Candle(c) if !seen.insert(c.index)))
+        .collect();
+    println!(
+        "--- {} candles, snapshot begins at {begins:?}, {} repeated from {:?}",
+        events.len(),
+        repeats.len(),
+        repeats.first()
+    );
     assert!(events.iter().any(ends), "snapshot never ended");
-    assert_ne!(flags(&events[0]) & SNAPSHOT_BEGIN, 0);
+    assert_eq!(begins, [0], "snapshot restarted");
+    assert!(repeats.is_empty(), "candles delivered twice");
     for event in &events {
         let MarketEvent::Candle(candle) = event else {
             unreachable!("flags() rejects other types");
