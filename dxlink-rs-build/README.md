@@ -1,6 +1,10 @@
 # dxlink-rs-build
 
-`prost-build` service generator for typed dxLink protobuf RPC clients.
+`prost-build` service generator for typed dxLink protobuf RPC clients. The generated code uses
+[`dxlink-rs`](https://crates.io/crates/dxlink-rs) with its `protobuf` feature.
+
+**Early alpha.** It has unit and end-to-end tests, but no real application has used it yet.
+Unofficial, and not affiliated with or endorsed by dxFeed.
 
 For a protobuf service `acme.v1.EntryService`, `ServiceGenerator` emits a `Clone`
 struct `EntryServiceClient` with `SERVICE_NAME`, `new`, and one typed method per
@@ -17,7 +21,7 @@ prost = "0.14"
 prost-reflect = { version = "0.16", features = ["derive"] }
 
 [build-dependencies]
-dxlink-rs-build = "0.1"
+dxlink-rs-build = "=0.1.0-alpha.1"
 prost-build = "0.14"
 prost-reflect-build = "0.16"
 ```
