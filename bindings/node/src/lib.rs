@@ -45,12 +45,12 @@ struct Options {
 
 enum Delivery {
     Error(String),
-    Single(FeedEvent),
-    Batch(Vec<FeedEvent>),
-    Packed(Packed, bool),
+    Row(FeedEvent),
+    Batch(Vec<Packed>),
+    Group(Packed, bool),
 }
 
-// Allow one largest replay frame of single-event callbacks before applying backpressure.
+// Queue one item per batch or contiguous group.
 const MAX_PENDING: usize = 256;
 
 // Keep payloads in Rust so worker teardown can discard them even if Node skips queued callbacks.
@@ -69,26 +69,21 @@ impl Producer {
     }
 
     fn events(&self, mode: Mode, events: &[FeedEvent]) {
-        match mode {
-            Mode::Single => {
-                for event in events {
-                    if !self.send(Delivery::Single(event.clone())) {
-                        break;
-                    }
-                }
-            }
-            Mode::Batch => {
-                self.send(Delivery::Batch(events.to_vec()));
-            }
-            Mode::Packed | Mode::Shared => {
-                for rows in events.chunk_by(values::same_layout) {
-                    if !self.send(Delivery::Packed(
-                        Packed::new(rows),
-                        matches!(mode, Mode::Shared),
-                    )) {
-                        break;
-                    }
-                }
+        let groups = events.chunk_by(values::same_layout);
+        if matches!(mode, Mode::Batch) {
+            self.send(match events {
+                [row] => Delivery::Row(row.clone()),
+                _ => Delivery::Batch(groups.map(Packed::new).collect()),
+            });
+            return;
+        }
+        for rows in groups {
+            let delivery = match (mode, rows) {
+                (Mode::Single, [row]) => Delivery::Row(row.clone()),
+                _ => Delivery::Group(Packed::new(rows), matches!(mode, Mode::Shared)),
+            };
+            if !self.send(delivery) {
+                break;
             }
         }
     }

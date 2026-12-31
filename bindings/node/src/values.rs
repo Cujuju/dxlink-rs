@@ -9,13 +9,56 @@ use serde_json::Value;
 use std::ptr;
 
 pub(super) fn same_layout(a: &FeedEvent, b: &FeedEvent) -> bool {
-    a.event_type() == b.event_type() && a.iter().map(|(k, _)| k).eq(b.iter().map(|(k, _)| k))
+    // COMPACT rows normally share names. Distinct allocations can still match.
+    if a.event_type() != b.event_type() {
+        return false;
+    }
+    let mut right = b.iter();
+    for (left, _) in a.iter() {
+        let Some((name, _)) = right.next() else {
+            return false;
+        };
+        if !ptr::eq(left, name) && left != name {
+            return false;
+        }
+    }
+    right.next().is_none()
+}
+
+// NUL-free strings cross as a constant or one joined column. All other values
+// retain the original JSON representation, including strings containing NUL.
+const SEPARATOR: &str = "\0";
+
+enum Names {
+    Joined(String),
+    List(Vec<String>),
+}
+
+enum Column {
+    Numeric,
+    Constant(String),
+    Strings(String),
+    Other(Vec<Value>),
+}
+
+impl Column {
+    fn classify(&mut self, value: &Value, len: usize) {
+        match (&*self, value) {
+            (Self::Other(_), _) | (Self::Numeric, Value::Number(_)) => (),
+            (Self::Constant(first), Value::String(s)) if first == s => (),
+            (Self::Strings(_), Value::String(s)) if !s.contains(SEPARATOR) => (),
+            (Self::Constant(_), Value::String(s)) if !s.contains(SEPARATOR) => {
+                *self = Self::Strings(String::new());
+            }
+            _ => *self = Self::Other(Vec::with_capacity(len)),
+        }
+    }
 }
 
 pub(super) struct Packed {
     kind: String,
-    fields: Vec<String>,
-    columns: Vec<(String, Vec<Value>)>,
+    fields: Names,
+    columns: Vec<Column>,
     values: Vec<f64>,
     len: usize,
 }
@@ -23,36 +66,49 @@ pub(super) struct Packed {
 impl Packed {
     pub(super) fn new(rows: &[FeedEvent]) -> Self {
         let first = &rows[0];
-        let kind = first.event_type();
-        // Mixed columns (including "NaN" strings) retain every original value.
-        let mut numeric: Vec<_> = first.iter().map(|(_, v)| v.is_number()).collect();
-        for row in &rows[1..] {
-            for (flag, (_, value)) in numeric.iter_mut().zip(row.iter()) {
-                *flag &= value.is_number();
-            }
-        }
         let mut fields = Vec::new();
         let mut columns = Vec::new();
-        for ((key, _), &number) in first.iter().zip(&numeric) {
-            if number {
-                fields.push(key.to_owned());
-            } else {
-                columns.push((key.to_owned(), Vec::with_capacity(rows.len())));
+        for (key, value) in first.iter() {
+            fields.push(key);
+            columns.push(match value {
+                Value::Number(_) => Column::Numeric,
+                Value::String(s) if !s.contains(SEPARATOR) => Column::Constant(s.clone()),
+                _ => Column::Other(Vec::with_capacity(rows.len())),
+            });
+        }
+        let fields = if fields.is_empty() || fields.iter().any(|s| s.contains(SEPARATOR)) {
+            Names::List(fields.into_iter().map(str::to_owned).collect())
+        } else {
+            Names::Joined(fields.join(SEPARATOR))
+        };
+        // Mixed columns retain all values, including null and special strings.
+        for row in &rows[1..] {
+            for (column, (_, value)) in columns.iter_mut().zip(row.iter()) {
+                column.classify(value, rows.len());
             }
         }
-        let mut values = Vec::with_capacity(fields.len() * rows.len());
-        for row in rows {
-            let mut text = columns.iter_mut();
-            for ((_, value), &number) in row.iter().zip(&numeric) {
-                if number {
-                    values.push(value.as_f64().unwrap());
-                } else {
-                    text.next().unwrap().1.push(value.clone());
+        let width = columns
+            .iter()
+            .filter(|c| matches!(c, Column::Numeric))
+            .count();
+        let mut values = Vec::with_capacity(width * rows.len());
+        for (index, row) in rows.iter().enumerate() {
+            for (column, (_, value)) in columns.iter_mut().zip(row.iter()) {
+                match column {
+                    Column::Numeric => values.push(value.as_f64().unwrap()),
+                    Column::Constant(_) => (),
+                    Column::Strings(joined) => {
+                        if index != 0 {
+                            joined.push_str(SEPARATOR);
+                        }
+                        joined.push_str(value.as_str().unwrap());
+                    }
+                    Column::Other(items) => items.push(value.clone()),
                 }
             }
         }
         Self {
-            kind: kind.into(),
+            kind: first.event_type().into(),
             fields,
             columns,
             values,
@@ -145,20 +201,19 @@ fn event<'e>(env: &'e Env, event: &FeedEvent) -> Result<Unknown<'e>> {
 
 impl Packed {
     fn into_js(self, env: &Env, shared: bool) -> Result<Unknown<'_>> {
-        let mut obj = Object::new(env)?;
-        obj.set("eventType", self.kind)?;
-        obj.set("length", self.len as f64)?;
-        obj.set("fields", self.fields)?;
-        let columns = Object::new(env)?;
-        for (key, items) in self.columns {
-            define(
-                env,
-                &columns,
-                &key,
-                array(env, &items, |item| field(env, item))?,
-            )?;
+        // Header: event type, row count, field names, numeric buffer.
+        const HEADER: u32 = 4;
+        let slots = u32::try_from(self.columns.len())
+            .ok()
+            .and_then(|n| n.checked_add(HEADER))
+            .ok_or_else(|| Error::from_reason("Too many fields"))?;
+        let mut group = env.create_array(slots)?;
+        group.set(0, self.kind)?;
+        group.set(1, self.len as f64)?;
+        match self.fields {
+            Names::Joined(names) => group.set(2, names)?,
+            Names::List(names) => group.set(2, names)?,
         }
-        obj.set("columns", columns)?;
         let values = if shared && !self.values.is_empty() {
             let original = self.values.as_ptr();
             let view = Float64ArraySlice::from_data(env, self.values)?;
@@ -172,20 +227,33 @@ impl Packed {
         } else {
             Float64ArraySlice::copy_from(env, self.values)?
         };
-        obj.set("values", values)?;
-        Ok(obj.to_unknown())
+        group.set(3, values)?;
+        for (i, column) in self.columns.into_iter().enumerate() {
+            let slot = HEADER + i as u32;
+            match column {
+                Column::Numeric => (),
+                Column::Constant(s) | Column::Strings(s) => group.set(slot, s)?,
+                Column::Other(items) => group.set(slot, array(env, &items, |v| field(env, v))?)?,
+            }
+        }
+        Ok(group.to_unknown())
     }
 }
 
 impl ToNapiValue for Delivery {
     unsafe fn to_napi_value(raw: sys::napi_env, delivery: Self) -> Result<sys::napi_value> {
         let env = Env::from_raw(raw);
-        let value = match delivery {
-            Delivery::Single(row) => event(&env, &row)?,
-            Delivery::Batch(rows) => array(&env, &rows, |row| event(&env, row))?,
-            Delivery::Packed(group, shared) => group.into_js(&env, shared)?,
-            Delivery::Error(message) => return Err(Error::from_reason(message)),
-        };
-        Ok(value.raw())
+        match delivery {
+            Delivery::Row(row) => Ok(event(&env, &row)?.raw()),
+            Delivery::Group(group, shared) => Ok(group.into_js(&env, shared)?.raw()),
+            Delivery::Batch(groups) => {
+                let mut frame = env.create_array(0)?;
+                for group in groups {
+                    frame.insert(group.into_js(&env, false)?)?;
+                }
+                Ok(frame.raw())
+            }
+            Delivery::Error(message) => Err(Error::from_reason(message)),
+        }
     }
 }

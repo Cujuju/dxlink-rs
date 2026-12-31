@@ -33,7 +33,9 @@ Packed groups preserve order and split at a change of event type or field layout
 
 Both packed modes build a new row-major Float64Array payload from decoded events. Shared mode eliminates the last numeric copy. Rust relinquishes access. The backing stays valid across later callbacks and close until Node finalizes it. Strings and metadata still cross as JS values. Shared mode is disabled in Electron. If napi-rs copies a nonempty buffer because the runtime rejects external storage, the binding detects the changed address and reports an error.
 
-A dedicated Tokio thread queues payloads in Rust and signals Node through a thread-safe function. At 256 queued deliveries (one full largest replay frame in single mode), the producer waits for JS. Slow consumers can delay keepalives and trigger disconnects. The queue limits delivery count. Byte usage depends on message size. This API offers no gap recovery.
+A dedicated Tokio thread queues payloads in Rust and signals Node through a thread-safe function. For multi-row object delivery, Rust packs fields by group and JS builds independent objects in wire order. Single-row objects use direct Node-API conversion. In single mode, callbacks for one group run synchronously until the group ends or the handle closes. Callbacks should handle their own exceptions.
+
+At 256 queued messages in batch mode or 256 queued groups in other modes, the producer waits for JS. Slow consumers can delay keepalives and trigger disconnects. The queue limits delivery count. Byte usage depends on message size. This API offers no gap recovery.
 
 ## Validation and replay
 

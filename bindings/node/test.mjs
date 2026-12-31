@@ -18,7 +18,7 @@ const data = [
   'Quote', ['D', 40, 41, null],
 ]
 
-async function serve(t, onSubscribe) {
+async function serve(t, onSubscribe, fields = schema) {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
   t.after(() => {
     for (const socket of server.clients) socket.terminate()
@@ -27,27 +27,33 @@ async function serve(t, onSubscribe) {
   await once(server, 'listening')
   server.once('connection', socket => {
     handshake(socket, ({ channel }) => onSubscribe(payload =>
-      socket.send(JSON.stringify({ type: 'FEED_DATA', channel, ...payload }))), schema)
+      socket.send(JSON.stringify({ type: 'FEED_DATA', channel, ...payload }))), fields)
   })
   return { url: 'ws://127.0.0.1:' + server.address().port, subscriptions }
 }
 
-for (const mode of ['single', 'batch', 'packed', 'shared']) {
+async function collect(t, options, mode, count) {
+  const results = []
+  await new Promise((resolve, reject) => {
+    const feed = openFeed({ ...options, mode }, value => {
+      results.push(value)
+      if (results.length === count) {
+        feed.close()
+        feed.close()
+        resolve()
+      }
+    }, reject)
+    t.after(() => feed.close())
+  })
+  return results
+}
+
+const modes = ['single', 'batch', 'packed', 'shared']
+for (const mode of modes) {
   test(mode + ' preserves mixed groups and values after close', async t => {
     const options = await serve(t, send => send({ data }))
-    const results = []
     const count = { single: 4, batch: 1, packed: 3, shared: 3 }[mode]
-    await new Promise((resolve, reject) => {
-      const feed = openFeed({ ...options, mode }, value => {
-        results.push(value)
-        if (results.length === count) {
-          feed.close()
-          feed.close()
-          resolve()
-        }
-      }, reject)
-      t.after(() => feed.close())
-    })
+    const results = await collect(t, options, mode, count)
     await setImmediate()
     global.gc?.()
     if (mode === 'single' || mode === 'batch') {
@@ -74,6 +80,40 @@ for (const mode of ['single', 'batch', 'packed', 'shared']) {
   })
 }
 
+const names = ['eventType', 'eventSymbol', 'price', 'size', 'venue', 'note\0id', 'extra', '__proto__']
+const trades = [
+  ['Trade', '', 1, 20, 'Q', 'a', 8, 1],
+  ['Trade', '', 2, 21, 'Q', 'b', 9, 2],
+  [null, 'Æ', 3, 22, 'Q', 'c\0d', 'NaN', 3],
+  ['Trade', '', 4, 23, 'Q', '', { nested: [true, null] }, 4],
+]
+
+for (const mode of modes) {
+  test(mode + ' retains fields across group and one-row paths', async t => {
+    const options = await serve(t, send => {
+      send({ data: ['Trade', trades.flat()] })
+      send({ data: ['Trade', trades[2]] })
+    }, { Trade: names })
+    const count = mode === 'single' ? trades.length + 1 : 2
+    const results = await collect(t, options, mode, count)
+    if (mode === 'batch' || mode === 'single') {
+      const expected = [...trades, trades[2]].map(row =>
+        Object.fromEntries(names.map((key, i) => [key, key === 'eventType' ? 'Trade' : row[i]])))
+      assert.deepEqual(results.flat(), expected)
+      if (mode === 'batch') assert.deepEqual(results.map(batch => batch.length), [trades.length, 1])
+    } else {
+      for (const [i, rows] of [trades, [trades[2]]].entries()) {
+        const { fields, values, columns } = results[i]
+        assert.deepEqual(fields, ['price', 'size', '__proto__'])
+        assert.deepEqual(values, Float64Array.from(rows.flatMap(row => [row[2], row[3], row[7]])))
+        for (const key of names.filter(key => !fields.includes(key))) {
+          assert.deepEqual(columns[key], rows.map(row => row[names.indexOf(key)]))
+        }
+      }
+    }
+  })
+}
+
 test('shared groups without numeric fields have an empty view', async t => {
   const options = await serve(t, send => send({ data: ['Trade', ['Trade', 'A', 'NaN']] }))
   const group = await new Promise((resolve, reject) => {
@@ -85,7 +125,7 @@ test('shared groups without numeric fields have an empty view', async t => {
   assert.deepEqual(group.columns.price, ['NaN'])
 })
 
-// Exceed queue capacity while JS is still in the first callback.
+// A large group exercises cancellation between synchronous callbacks.
 const burst = ['Trade', Array.from({ length: 4096 }, () => ['Trade', 'A', 1]).flat()]
 
 test('close cancels a burst from inside a callback', async t => {
@@ -114,7 +154,10 @@ test('channel errors reach the error callback', async t => {
 })
 
 test('a worker can terminate with a blocked callback and pending deliveries', async t => {
-  const options = await serve(t, send => send({ data: burst }))
+  const options = await serve(t, send => {
+    // Exceed the native queue while the worker is blocked in its first callback.
+    for (let i = 0; i < 512; i++) send({ data })
+  })
   const worker = new Worker(`
     const { workerData, parentPort } = require('node:worker_threads')
     const signal = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))
