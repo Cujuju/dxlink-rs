@@ -22,7 +22,7 @@ Choose one `--mode`. The default is `normal`.
 
 | Mode | Trigger and result |
 | --- | --- |
-| `drop` | Once per server process, abruptly disconnect the first session to produce data. FEED, DOM and INDICHART finish that batch first. RPC disconnects before the response so a retry can succeed. |
+| `drop` | Once per process, disconnect the first session to produce data. For FEED, DOM and INDICHART the server writes the batch first, but an abrupt disconnect can lose in-flight frames. RPC disconnects before the response so a retry can succeed. |
 | `slow` | Wait one second before each batch of replies containing service data. Later requests on the same connection wait too. |
 | `late` | Replay the channel's most recent data frame immediately after `CHANNEL_CLOSED`. Cancel a feed after its first event to try it. |
 | `malformed` | Send invalid JSON immediately before the first data frame on each connection, then continue normally. |
@@ -60,7 +60,9 @@ no live service verification. The faults and fixture results are local choices.
 - INDICHART sends enabled indicator states, candle and indicator snapshots and
   one update per subscription. Each named indicator returns the close in
   `output.main`. Removal updates the active names. Scripts never execute and
-  parameter values do not affect the fixture.
+  parameter values do not affect the fixture. Candle field selection applies
+  to subscriptions received after setup. On open, the Rust client sends a
+  stored subscription before setup, so its first snapshot uses all fields.
 - RPC uses the service name and `parameters.methodName`. `Math.Add` accepts
   signed integers `a` and `b` and returns `{"sum":5}` for 2 and 3. `Ticks.Watch`
   sends `{"n":1}` and `{"n":2}` then closes. `Chat.Talk` echoes each JSON payload

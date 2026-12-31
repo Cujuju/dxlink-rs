@@ -177,22 +177,34 @@ async fn slow_malformed_and_late_are_distinct_wire_faults() {
         })
         .await;
         let mut ws = connect(&server, "AUTHORIZED").await;
-        send(&mut ws, json!({"channel":1,"type":"CHANNEL_REQUEST","service":"Chat","parameters":{"methodName":"Talk"}})).await;
+        send(
+            &mut ws,
+            json!({"channel":1,"type":"CHANNEL_REQUEST","service":"INDICHART"}),
+        )
+        .await;
         read(&mut ws, "CHANNEL_OPENED").await;
         let start = Instant::now();
-        let echo = json!({"channel":1,"type":"CHANNEL_DATA","payload":{"msg":"one"}});
-        send(&mut ws, echo.clone()).await;
+        send(
+            &mut ws,
+            json!({"channel":1,"type":"INDICHART_SUBSCRIPTION",
+            "subscription":{"symbol":"AAPL{=d}"}}),
+        )
+        .await;
+        read(&mut ws, "INDICHART_INDICATORS").await;
         if behaviour == Behaviour::Malformed {
-            assert!(serde_json::from_str::<Value>(&text(&mut ws).await).is_err());
+            let frame = text(&mut ws).await;
+            assert!(serde_json::from_str::<Value>(&frame).is_err(), "{frame}");
         }
-        assert_eq!(read(&mut ws, "CHANNEL_DATA").await, echo);
+        read(&mut ws, "INDICHART_CANDLE_SNAPSHOT").await;
         if behaviour == Behaviour::Slow {
             assert!(start.elapsed() >= Duration::from_secs(1));
         }
+        read(&mut ws, "INDICHART_INDICATORS_SNAPSHOT").await;
+        let update = read(&mut ws, "INDICHART_UPDATE").await;
         send(&mut ws, json!({"channel":1,"type":"CHANNEL_CANCEL"})).await;
         read(&mut ws, "CHANNEL_CLOSED").await;
         if behaviour == Behaviour::Late {
-            assert_eq!(read(&mut ws, "CHANNEL_DATA").await, echo);
+            assert_eq!(read(&mut ws, "INDICHART_UPDATE").await, update);
         }
     }
 }

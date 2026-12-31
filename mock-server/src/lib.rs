@@ -160,7 +160,14 @@ async fn serve(
 fn is_data(reply: &Value) -> bool {
     matches!(
         reply["type"].as_str(),
-        Some("FEED_DATA" | "DOM_SNAPSHOT" | "INDICHART_UPDATE" | "CHANNEL_DATA")
+        Some(
+            "FEED_DATA"
+                | "DOM_SNAPSHOT"
+                | "INDICHART_CANDLE_SNAPSHOT"
+                | "INDICHART_INDICATORS_SNAPSHOT"
+                | "INDICHART_UPDATE"
+                | "CHANNEL_DATA"
+        )
     )
 }
 
