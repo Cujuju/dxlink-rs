@@ -1,5 +1,5 @@
 //! Run with cargo run --release --example performance --all-features.
-//! Copy this directory unchanged to compare with an earlier revision.
+//! See docs/performance.md for the decoder source needed on older revisions.
 #[cfg(test)]
 mod allocations;
 mod feed;

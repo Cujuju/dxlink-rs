@@ -8,14 +8,54 @@ use std::task::{Context, Poll, Waker};
 
 use futures_util::Stream;
 
-use crate::core::ListenerId;
+use crate::core::{Delivery, Effects, ListenerId, distribute};
 
 use super::event::FeedEvent;
 use super::service::DXLinkFeed;
+use super::state::{FeedInner, FeedState};
 use super::types::StreamPolicy;
 
+enum Recipient<'a> {
+    Listener(ListenerId),
+    Stream(&'a Arc<StreamInner>),
+}
+
+impl FeedInner {
+    pub(super) fn queue_events(
+        self: &Arc<Self>,
+        state: &FeedState,
+        effects: &mut Effects,
+        events: Vec<FeedEvent>,
+    ) {
+        let listeners = state.event_listeners.ids().map(Recipient::Listener);
+        let streams = state
+            .streams
+            .iter()
+            .map(|(_, stream)| Recipient::Stream(stream));
+        distribute(
+            listeners.chain(streams),
+            events,
+            |recipient, batch| match recipient {
+                Recipient::Listener(id) => {
+                    let inner = Arc::clone(self);
+                    effects.push(move || {
+                        let listener = inner.dispatcher.read(|s| s.event_listeners.get(id));
+                        if let Some(listener) = listener {
+                            listener(batch.get());
+                        }
+                    });
+                }
+                Recipient::Stream(stream) => {
+                    let stream = Arc::clone(stream);
+                    effects.push(move || stream.push(batch));
+                }
+            },
+        );
+    }
+}
+
 struct StreamQueue {
-    batches: VecDeque<Arc<Vec<FeedEvent>>>,
+    batches: VecDeque<Delivery<Vec<FeedEvent>>>,
     closed: bool,
     waker: Option<Waker>,
 }
@@ -39,7 +79,7 @@ impl StreamInner {
         }
     }
 
-    pub(crate) fn push(&self, batch: Arc<Vec<FeedEvent>>) {
+    fn push(&self, batch: Delivery<Vec<FeedEvent>>) {
         let waker = {
             let mut q = self
                 .queue
@@ -123,7 +163,7 @@ impl Stream for FeedEventStream {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(batch) = q.batches.pop_front() {
             drop(q);
-            Poll::Ready(Some(Arc::unwrap_or_clone(batch)))
+            Poll::Ready(Some(batch.into_owned()))
         } else if q.closed {
             Poll::Ready(None)
         } else {

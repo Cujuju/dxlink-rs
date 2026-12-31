@@ -222,24 +222,7 @@ impl FeedInner {
             if events.is_empty() {
                 return;
             }
-            // Streams only need independent ownership when polled. Dropped batches
-            // never need to be copied, and the last consumer takes the original.
-            let batch = Arc::new(events);
-            for id in s.event_listeners.ids() {
-                let inner = Arc::clone(self);
-                let batch = Arc::clone(&batch);
-                effects.push(move || {
-                    let listener = inner.dispatcher.read(|s| s.event_listeners.get(id));
-                    if let Some(l) = listener {
-                        l(&batch);
-                    }
-                });
-            }
-            for (_, stream) in &s.streams {
-                let stream = Arc::clone(stream);
-                let batch = Arc::clone(&batch);
-                effects.push(move || stream.push(batch));
-            }
+            self.queue_events(s, effects, events);
         });
     }
 

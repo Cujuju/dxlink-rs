@@ -75,3 +75,47 @@ impl<F: ?Sized + Send + Sync + 'static> Listeners<F> {
         self.entries.iter().map(|(id, _)| *id)
     }
 }
+
+/// A single recipient takes ownership. Multiple recipients share the payload
+/// until one needs to extract an owned value.
+pub(crate) enum Delivery<T> {
+    Owned(T),
+    Shared(Arc<T>),
+}
+
+impl<T> Delivery<T> {
+    pub(crate) fn get(&self) -> &T {
+        match self {
+            Self::Owned(value) => value,
+            Self::Shared(value) => value,
+        }
+    }
+}
+
+impl<T: Clone> Delivery<T> {
+    pub(crate) fn into_owned(self) -> T {
+        match self {
+            Self::Owned(value) => value,
+            Self::Shared(value) => Arc::unwrap_or_clone(value),
+        }
+    }
+}
+
+pub(crate) fn distribute<T, R>(
+    recipients: impl Iterator<Item = R>,
+    value: T,
+    mut send: impl FnMut(R, Delivery<T>),
+) {
+    let mut recipients = recipients.peekable();
+    let Some(first) = recipients.next() else {
+        return;
+    };
+    if recipients.peek().is_none() {
+        send(first, Delivery::Owned(value));
+        return;
+    }
+    let value = Arc::new(value);
+    for recipient in std::iter::once(first).chain(recipients) {
+        send(recipient, Delivery::Shared(Arc::clone(&value)));
+    }
+}

@@ -7,6 +7,7 @@ use serde_json::{Map, Value};
 
 use crate::core::{
     AuthState, ChannelMessage, ChannelState, ConnectionState, DXLinkError, Effects, ErrorType,
+    distribute,
 };
 use crate::websocket::WireMessage;
 use crate::websocket::config::DEFAULT_KEEPALIVE_TIMEOUT;
@@ -220,22 +221,21 @@ pub(crate) fn handle_channel_message(
             if ch.state == ChannelState::Closed {
                 return;
             }
-            let ch_msg = Arc::new(ChannelMessage::new(msg.message_type, msg.payload));
-            for listener_id in ch.message_listeners.ids() {
+            let message = ChannelMessage::new(msg.message_type, msg.payload);
+            distribute(ch.message_listeners.ids(), message, |id, message| {
                 let weak = Arc::downgrade(inner);
-                let ch_msg = Arc::clone(&ch_msg);
                 effects.push(move || {
                     let Some(inner) = weak.upgrade() else { return };
                     let listener = inner.dispatcher.read(|s| {
                         s.channels
                             .get(&channel_id)
-                            .and_then(|ch| ch.message_listeners.get(listener_id))
+                            .and_then(|ch| ch.message_listeners.get(id))
                     });
-                    if let Some(l) = listener {
-                        l(&ch_msg);
+                    if let Some(listener) = listener {
+                        listener(message.get());
                     }
                 });
-            }
+            });
         }
     }
 }

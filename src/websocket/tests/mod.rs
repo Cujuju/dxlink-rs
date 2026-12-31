@@ -5,6 +5,7 @@ mod edge_cases;
 mod errors_reconnect;
 mod guarantees;
 mod handshake;
+mod inbound;
 mod server_close;
 
 use std::collections::VecDeque;
