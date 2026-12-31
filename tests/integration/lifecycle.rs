@@ -14,6 +14,7 @@ use futures_util::StreamExt;
 use tokio::sync::Notify;
 
 use crate::mock_server::{Behaviour, MockServer};
+use crate::server::{Auth, Options};
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -109,7 +110,11 @@ async fn reconnect_replays_channel_setup_and_subscriptions() {
 
 #[tokio::test]
 async fn rejected_token_is_not_retried() {
-    let server = MockServer::start(Behaviour::RejectAuth).await;
+    let server = MockServer::with_options(Options {
+        auth: Auth::Reject,
+        ..Options::default()
+    })
+    .await;
     let config = ClientConfig {
         max_reconnect_delay: Duration::from_millis(50),
         max_reconnect_attempts: Some(5),
