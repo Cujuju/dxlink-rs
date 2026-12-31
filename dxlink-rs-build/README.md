@@ -16,7 +16,7 @@ Messages must implement `prost_reflect::ReflectMessage` (via `prost-reflect-buil
 
 ```toml
 [dependencies]
-dxlink-rs = { version = "=0.4.0-alpha.1", features = ["protobuf"] }
+dxlink-rs = { version = "=0.4.0-alpha.2", features = ["protobuf"] }
 prost = "0.14"
 prost-reflect = { version = "0.16", features = ["derive"] }
 
