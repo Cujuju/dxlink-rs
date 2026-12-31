@@ -45,4 +45,5 @@ members = [
     "dxlink-rs-build",
     "dxlink-rs-build-tests",
     "examples/miscellaneous",
+    "mock-server",
 ]

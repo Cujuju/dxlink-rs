@@ -1,0 +1,13 @@
+[package]
+name = "mock-server"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+dxlink-rs = { path = ".." }
+futures-util = "0.3"
+serde_json = "1.0"
+tokio = { version = "1.53", features = ["macros", "net", "rt", "time"] }
+tokio-tungstenite = "0.30"
