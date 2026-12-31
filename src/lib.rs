@@ -9,7 +9,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! dxlink-rs = "=0.4.0-alpha.1"
+//! dxlink-rs = "=0.4.0-alpha.2"
 //! ```
 //!
 //! Import it as `dxlink_rs`.
@@ -17,6 +17,13 @@
 //! This project began as a fork of [joaquinbejar/DXlink](https://github.com/joaquinbejar/DXlink),
 //! published as the `dxlink` crate. To move from `dxlink` 0.3, see
 //! [docs/migration-0.4.md](https://github.com/Cujuju/dxlink-rs/blob/main/docs/migration-0.4.md).
+//!
+//! ## Changes in 0.4.0-alpha.2
+//!
+//! - The client now fully redacts overlapping login tokens echoed in server errors and recognizes
+//!   known error codes even when they contain a token.
+//! - Order events now read the buy or sell side from either `side` (sent by live servers) or
+//!   `orderSide` (listed in the protocol specification).
 //!
 //! ## What it covers
 //!
