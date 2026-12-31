@@ -12,6 +12,12 @@ use std::time::{Duration, Instant};
 
 #[cfg(not(test))]
 fn measure<T>(name: &str, mut run: impl FnMut() -> T) {
+    // Run unselected cases once to preserve the state of the mock connection.
+    let mut selected = std::env::args().skip(1).peekable();
+    if selected.peek().is_some() && !selected.any(|arg| arg == name) {
+        black_box(run());
+        return;
+    }
     const WINDOW: Duration = Duration::from_millis(100);
     const SAMPLES: usize = 9;
     // Calibrate the loop to amortize clock reads for small messages.

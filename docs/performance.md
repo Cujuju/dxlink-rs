@@ -22,7 +22,7 @@ An in-memory WebSocket connector feeds JSON through `WireMessage` and the actual
 - RPC opens a channel, sends a symbol request, reads one response and closes the channel. The protobuf case uses a cached dynamic service descriptor. Both include the harness formatting the response channel ID.
 - Channel send includes cloning the small input message. Setup includes client construction, SETUP, authorization and drop. Redaction includes parsing and dispatching an error containing one echoed 48-byte token.
 
-## Results
+## First-pass results
 
 Base commit `1a4ceb5` and the optimized branch used Rust 1.88.0, Windows x86-64, a Ryzen 9 5950X and the same dependency lockfile. Base and branch times are from a consecutive run of the two release binaries after the last dispatcher change. Each number is the median of nine samples. Factor is base time divided by branch time. A value below 1 means the branch measured slower.
 
@@ -83,3 +83,45 @@ For a COMPACT block the final JSON parse alone took about 47 µs. Reaching 100×
 | RPC | 86 | 70 | 12,893 | 11,697 | 9.3% |
 | Protobuf RPC | 89 | 72 | 12,987 | 11,785 | 9.3% |
 | Error with token redaction | 17 | 14 | 2,225 | 1,897 | 14.7% |
+
+## COMPACT follow-up
+
+These measurements compare the original library (`1a4ceb5`), the first pass (`3b9faad` in #21) and the follow-up. The FEED code in the first pass matches merged commit `4f8e216`. The earlier tables above record the first pass across the library.
+
+Copy the updated harness into both older checkouts. The optional case names select timings. Unselected cases run once to initialize the same connection state.
+
+```sh
+cargo run --release --example performance --all-features -- "compact single" "compact listener" "listener + stream" "stream" "typed candle" "clone compact batch" "two drained streams" "two saturated streams"
+```
+
+I linked the same harness to all three optimized libraries using Rust 1.88.0 and the same dependency versions. All runs used one logical processor on the shared Windows host. I ran original, first pass, follow-up and then reversed that order. Each time below is the mean of the two nine-sample medians, rounded to nanoseconds. Factors use unrounded times.
+
+| Case | Original ns | #21 ns | Follow-up ns | vs original | vs #21 |
+|---|---:|---:|---:|---:|---:|
+| compact single | 3,022 | 1,518 | 1,517 | 1.99× | 1.00× |
+| compact listener | 117,060 | 68,003 | 64,070 | 1.83× | 1.06× |
+| listener + stream | 136,328 | 68,441 | 59,502 | 2.29× | 1.15× |
+| stream | 108,697 | 67,758 | 58,411 | 1.86× | 1.16× |
+| typed candle | 23,670 | 16,273 | 10,583 | 2.24× | 1.54× |
+| clone compact batch | 27,555 | 27,318 | 467 | 59.00× | 58.50× |
+| two drained streams | 164,810 | 94,538 | 59,023 | 2.79× | 1.60× |
+| two saturated streams | 159,380 | 63,473 | 55,540 | 2.87× | 1.14× |
+
+The 4–5× target remains out of reach for complete delivery in these runs. For a 100-row listener block, 4× requires about 29 µs. Parsing alone took about 47 µs in the first pass. Both versions still parse into owned JSON and then copy data from the borrowed channel message. Small differences are uncertain. The two follow-up listener medians were 59.8 and 68.4 µs compared with 67.9 and 68.1 µs for #21.
+
+- **Two drained streams** includes parsing, queueing and polling both streams on every iteration. The saturated case drops old batches instead.
+- **Clone compact batch** measures retaining and dropping an already decoded vector. It excludes parsing and dispatch. A 59× faster clone applies only to this operation.
+- **Typed candle** measures conversion after the first row initializes the layout. Each returned candle still owns its symbol. Unknown and reordered columns, duplicate names, nulls and aliases keep the same decoding rules.
+
+| Case | Original calls | #21 calls | Follow-up calls | Original bytes | #21 bytes | Follow-up bytes |
+|---|---:|---:|---:|---:|---:|---:|
+| One row | 31 | 21 | 21 | 6,109 | 3,661 | 3,661 |
+| Listener | 736 | 720 | 480 | 326,755 | 195,283 | 189,493 |
+| Listener + stream | 1,139 | 721 | 481 | 388,479 | 195,299 | 189,509 |
+| Stream | 735 | 720 | 480 | 326,723 | 195,275 | 189,485 |
+| Typed candle | 100 | 100 | 100 | 800 | 800 | 800 |
+| Clone batch | 401 | 401 | 1 | 61,700 | 61,700 | 5,600 |
+| Two drained streams | 1,539 | 1,122 | 482 | 450,171 | 256,991 | 195,101 |
+| Two saturated streams | 1,539 | 721 | 481 | 450,171 | 195,291 | 189,501 |
+
+Sharing each row individually made listener delivery slower in the prototype. The final implementation groups scalar rows into pages and stores identical leading strings once per page. Keeping one event can retain its neighbors. A 4 KiB budget for JSON value slots and string contents limits that cost. Single, nested and oversized rows use independent storage. The budget excludes the layout, allocator overhead and reference counts.

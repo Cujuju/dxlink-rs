@@ -65,6 +65,20 @@ pub(super) fn check_event_type(
     }
 }
 
+#[cold]
+fn invalid_field(
+    event_type: &str,
+    field: &'static str,
+    expected: &'static str,
+) -> EventDecodeError {
+    EventDecodeError::InvalidField {
+        event_type: event_type.to_owned(),
+        field,
+        expected,
+    }
+}
+
+#[inline]
 pub(super) fn decode_opt<T>(
     field: Option<(&'static str, &Value)>,
     event_type: &'static str,
@@ -76,11 +90,7 @@ pub(super) fn decode_opt<T>(
     };
     parse(value)
         .map(Some)
-        .ok_or_else(|| EventDecodeError::InvalidField {
-            event_type: event_type.to_owned(),
-            field: wire,
-            expected,
-        })
+        .ok_or_else(|| invalid_field(event_type, wire, expected))
 }
 
 /// Defines a typed market event struct, its wire field list, and its `TryFrom<&FeedEvent>` decoder.
@@ -120,17 +130,20 @@ macro_rules! define_event {
             fn try_from(event: &crate::feed::FeedEvent) -> Result<Self, Self::Error> {
                 use crate::feed::events::decode;
                 decode::check_event_type(event, $event_type)?;
-                let mut symbol = None;
-                $(let mut $field = None;)*
-                // First occurrence wins, even for nulls. Validate in declaration
-                // order so malformed rows report the same first error.
-                for (key, value) in event.iter() {
-                    match key {
-                        "eventSymbol" => { symbol.get_or_insert(value); }
-                        $($wire => { $field.get_or_insert(value); })*
-                        _ => {}
-                    }
-                }
+                let [symbol, $($field,)*] = event.typed_values(&["eventSymbol", $($wire),*])
+                    .unwrap_or_else(|| {
+                        let mut symbol = None;
+                        $(let mut $field = None;)*
+                        // First occurrence wins, even for nulls. Validate in declaration order.
+                        for (key, value) in event.iter() {
+                            match key {
+                                "eventSymbol" => { symbol.get_or_insert(value); }
+                                $($wire => { $field.get_or_insert(value); })*
+                                _ => {}
+                            }
+                        }
+                        [symbol, $($field,)*]
+                    });
                 Ok(Self {
                     event_symbol: symbol.and_then(|v| v.as_str()).ok_or_else(||
                         decode::EventDecodeError::InvalidField {

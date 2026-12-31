@@ -7,6 +7,7 @@ use serde_json::{Map, Number, Value};
 
 use crate::core::{ChannelMessage, Logger};
 
+use super::compact::CompactLayout;
 use super::event::FeedEvent;
 use super::types::{FeedAcceptConfig, FeedConfig, FeedDataFormat, FeedSubscription};
 
@@ -16,7 +17,7 @@ pub(crate) const MSG_FEED_SUBSCRIPTION: &str = "FEED_SUBSCRIPTION";
 pub(crate) const MSG_FEED_DATA: &str = "FEED_DATA";
 
 /// Cached shared wire schema for one event type in COMPACT mode.
-pub(crate) type CompactSchema = BTreeMap<String, (Arc<str>, Arc<[String]>)>;
+pub(crate) type CompactSchema = BTreeMap<String, Arc<CompactLayout>>;
 
 /// One chunked `FEED_SUBSCRIPTION` frame prior to JSON serialization.
 pub(crate) struct SubscriptionChunk {
@@ -216,10 +217,9 @@ pub(crate) fn apply_feed_config(
                     }
                 }
                 if valid {
-                    let type_arc: Arc<str> = Arc::from(event_type.as_str());
-                    let names_arc: Arc<[String]> = Arc::from(fields.as_slice());
+                    let layout = CompactLayout::new(event_type.clone(), fields.clone());
                     config.event_fields.insert(event_type.clone(), fields);
-                    compact_schema.insert(event_type.clone(), (type_arc, names_arc));
+                    compact_schema.insert(event_type.clone(), Arc::new(layout));
                 }
             }
         } else {
@@ -295,14 +295,14 @@ fn decode_compact(
             ));
             continue;
         };
-        let Some((type_arc, names_arc)) = compact_schema.get(event_type) else {
+        let Some(layout) = compact_schema.get(event_type) else {
             logger.warn(format!(
                 "unknown event type '{event_type}' in COMPACT FEED_DATA; dropping pair"
             ));
             continue;
         };
 
-        let field_count = names_arc.len();
+        let field_count = layout.width();
         if field_count == 0 {
             if !values.is_empty() {
                 logger.warn(format!(
@@ -322,13 +322,7 @@ fn decode_compact(
         }
 
         events.reserve(values.len() / field_count);
-        for row in values.chunks_exact(field_count) {
-            events.push(FeedEvent::new(
-                Arc::clone(type_arc),
-                Arc::clone(names_arc),
-                row.to_vec(),
-            ));
-        }
+        layout.append_rows(values, &mut events);
     }
 
     events

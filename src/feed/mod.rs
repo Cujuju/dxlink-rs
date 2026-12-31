@@ -1,6 +1,7 @@
 //! FEED service and typed market events.
 
 mod codec;
+mod compact;
 mod event;
 pub mod events;
 mod service;
