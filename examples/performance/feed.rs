@@ -97,6 +97,15 @@ pub(super) fn run(client: &Arc<DXLinkWebSocketClient>, wire: &Wire) {
             black_box(Candle::try_from(event).unwrap());
         }
     });
+    measure("clone compact batch", || black_box(&events).clone());
+    {
+        let mut second = feed.event_stream(StreamPolicy::Bounded(1));
+        measure("two drained streams", || {
+            let first = read();
+            let other = second.next().now_or_never().unwrap().unwrap();
+            (first, other)
+        });
+    }
     let _slow = feed.event_stream(StreamPolicy::Bounded(1));
     measure("two saturated streams", || wire.read(&block));
 

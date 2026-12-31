@@ -1,27 +1,126 @@
 //! Untyped feed event.
 
+use std::fmt;
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
+use super::compact::CompactRow;
+
 /// Largest integer magnitude represented exactly by IEEE 754 `f64` (2^53).
 const MAX_EXACT_FLOAT_INT: f64 = (1_i64 << f64::MANTISSA_DIGITS) as f64;
 
+#[derive(Clone)]
+enum Row {
+    Plain {
+        event_type: Arc<str>,
+        names: Arc<[String]>,
+        values: Vec<Value>,
+    },
+    Compact(CompactRow),
+}
+
 /// One market event as received. Events of a COMPACT batch share their field names.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct FeedEvent {
-    event_type: Arc<str>,
-    names: Arc<[String]>,
-    values: Vec<Value>,
+    row: Row,
+}
+
+impl fmt::Debug for FeedEvent {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (event_type, names, values) = self.row.parts();
+        f.debug_struct("FeedEvent")
+            .field("event_type", &event_type)
+            .field("names", &names)
+            .field("values", &values)
+            .finish()
+    }
+}
+
+pub(super) struct RowValues<'a> {
+    pub(super) prefix: &'a [Value],
+    pub(super) row: &'a [Value],
+}
+
+impl<'a> RowValues<'a> {
+    pub(super) fn get(&self, index: usize) -> Option<&'a Value> {
+        if index < self.prefix.len() {
+            self.prefix.get(index)
+        } else {
+            self.row.get(index - self.prefix.len())
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &'a Value> + use<'a> {
+        self.prefix.iter().chain(self.row)
+    }
+}
+
+impl fmt::Debug for RowValues<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+impl PartialEq for RowValues<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.iter().eq(other.iter())
+    }
+}
+
+impl Row {
+    fn parts(&self) -> (&str, &[String], RowValues<'_>) {
+        match self {
+            Row::Plain {
+                event_type,
+                names,
+                values,
+            } => (
+                event_type,
+                names,
+                RowValues {
+                    prefix: &[],
+                    row: values,
+                },
+            ),
+            Row::Compact(row) => row.parts(),
+        }
+    }
+}
+
+impl PartialEq for Row {
+    fn eq(&self, other: &Self) -> bool {
+        self.parts() == other.parts()
+    }
 }
 
 impl FeedEvent {
     /// Creates an event from parallel `names` and `values`.
     pub fn new(event_type: Arc<str>, names: Arc<[String]>, values: Vec<Value>) -> Self {
         Self {
-            event_type,
-            names,
-            values,
+            row: Row::Plain {
+                event_type,
+                names,
+                values,
+            },
+        }
+    }
+
+    pub(super) fn compact(row: CompactRow) -> Self {
+        Self {
+            row: Row::Compact(row),
+        }
+    }
+
+    #[inline]
+    pub(super) fn typed_values<const N: usize>(
+        &self,
+        fields: &[&str; N],
+    ) -> Option<[Option<&Value>; N]> {
+        match &self.row {
+            Row::Plain { .. } => None,
+            Row::Compact(row) => row.typed_values(fields),
         }
     }
 
@@ -29,13 +128,18 @@ impl FeedEvent {
     /// order so values stay aligned even with serde_json's preserve_order feature.
     pub(super) fn from_full(map: &Map<String, Value>, previous: Option<&Self>) -> Self {
         let kind = map.get("eventType").and_then(Value::as_str).unwrap_or("");
-        let event_type = match previous {
-            Some(prev) if prev.event_type() == kind => Arc::clone(&prev.event_type),
+        let prior = previous.map(|prev| &prev.row);
+        let event_type = match prior {
+            Some(Row::Plain { event_type, .. }) if event_type.as_ref() == kind => {
+                Arc::clone(event_type)
+            }
             _ => Arc::from(kind),
         };
-        let names = match previous {
-            Some(prev) if prev.names.len() == map.len() && prev.names.iter().eq(map.keys()) => {
-                Arc::clone(&prev.names)
+        let names = match prior {
+            Some(Row::Plain { names, .. })
+                if names.len() == map.len() && names.iter().eq(map.keys()) =>
+            {
+                Arc::clone(names)
             }
             _ => map.keys().cloned().collect(),
         };
@@ -44,7 +148,7 @@ impl FeedEvent {
 
     /// Returns the event type.
     pub fn event_type(&self) -> &str {
-        &self.event_type
+        self.row.parts().0
     }
 
     /// Returns the `eventSymbol` field when present and a string.
@@ -54,8 +158,9 @@ impl FeedEvent {
 
     /// Returns a field by its wire name.
     pub fn get(&self, name: &str) -> Option<&Value> {
-        let position = self.names.iter().position(|n| n == name)?;
-        self.values.get(position)
+        let (_, names, values) = self.row.parts();
+        let position = names.iter().position(|n| n == name)?;
+        values.get(position)
     }
 
     /// Returns a field as `f64`, accepting JSON numbers and `"NaN"`, `"Infinity"`, `"-Infinity"`.
@@ -80,11 +185,13 @@ impl FeedEvent {
 
     /// Iterates over the received fields in wire order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &Value)> {
-        self.names.iter().map(String::as_str).zip(&self.values)
+        let (_, names, values) = self.row.parts();
+        names.iter().map(String::as_str).zip(values.iter())
     }
 }
 
 /// Converts a JSON value to `f64`, supporting special dxLink double strings.
+#[inline]
 pub(crate) fn value_as_f64(value: &Value) -> Option<f64> {
     match value {
         Value::Number(n) => n.as_f64(),
@@ -99,6 +206,7 @@ pub(crate) fn value_as_f64(value: &Value) -> Option<f64> {
 }
 
 /// Converts a JSON value to an exact `i64`.
+#[inline]
 pub(crate) fn value_as_i64(value: &Value) -> Option<i64> {
     let Value::Number(n) = value else {
         return None;
