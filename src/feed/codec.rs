@@ -142,28 +142,34 @@ pub(crate) fn chunk_subscriptions(
 }
 
 /// Serializes one [`SubscriptionChunk`] into a `FEED_SUBSCRIPTION` [`ChannelMessage`].
-pub(crate) fn encode_subscription_chunk(chunk: &SubscriptionChunk) -> ChannelMessage {
+pub(crate) fn encode_subscription_chunk(chunk: SubscriptionChunk) -> ChannelMessage {
     let mut payload = Map::new();
     if chunk.reset {
         payload.insert("reset".to_owned(), Value::Bool(true));
     }
     if !chunk.remove.is_empty() {
-        let arr = chunk
-            .remove
-            .iter()
-            .filter_map(|s| serde_json::to_value(s).ok())
-            .collect();
+        let arr = chunk.remove.into_iter().map(subscription_value).collect();
         payload.insert("remove".to_owned(), Value::Array(arr));
     }
     if !chunk.add.is_empty() {
-        let arr = chunk
-            .add
-            .iter()
-            .filter_map(|s| serde_json::to_value(s).ok())
-            .collect();
+        let arr = chunk.add.into_iter().map(subscription_value).collect();
         payload.insert("add".to_owned(), Value::Array(arr));
     }
     ChannelMessage::new(MSG_FEED_SUBSCRIPTION, payload)
+}
+
+// Move the strings into the frame. Preserve FeedSubscription's serialized field order.
+fn subscription_value(sub: FeedSubscription) -> Value {
+    let mut entry = Map::new();
+    entry.insert("type".into(), Value::String(sub.event_type));
+    entry.insert("symbol".into(), Value::String(sub.symbol));
+    if let Some(time) = sub.from_time {
+        entry.insert("fromTime".into(), time.into());
+    }
+    if let Some(source) = sub.source {
+        entry.insert("source".into(), Value::String(source));
+    }
+    Value::Object(entry)
 }
 
 /// Merges a `FEED_CONFIG` payload into `config` and updates `compact_schema`.
@@ -251,7 +257,7 @@ fn decode_full(items: &[Value], logger: &Logger) -> Vec<FeedEvent> {
     let mut events = Vec::with_capacity(items.len());
     for item in items {
         if let Value::Object(map) = item {
-            events.push(FeedEvent::from(map.clone()));
+            events.push(FeedEvent::from_full(map, events.last()));
         }
     }
     events

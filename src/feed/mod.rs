@@ -11,6 +11,8 @@ mod subscriptions;
 mod types;
 
 #[cfg(test)]
+mod batch_tests;
+#[cfg(test)]
 mod tests;
 
 pub use event::FeedEvent;

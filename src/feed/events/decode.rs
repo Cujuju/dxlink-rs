@@ -5,7 +5,7 @@ use std::fmt;
 use serde_json::Value;
 
 use crate::feed::FeedEvent;
-use crate::feed::event::{value_as_f64, value_as_i64};
+pub(super) use crate::feed::event::{value_as_f64, value_as_i64};
 
 /// Error returned when parsing an unknown [`EventType`](super::EventType) wire name.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,84 +65,22 @@ pub(super) fn check_event_type(
     }
 }
 
-pub(super) fn decode_required_str(
-    event: &FeedEvent,
+pub(super) fn decode_opt<T>(
+    field: Option<(&'static str, &Value)>,
     event_type: &'static str,
-    wire: &'static str,
-) -> Result<String, EventDecodeError> {
-    match event.get(wire) {
-        Some(Value::String(s)) => Ok(s.clone()),
-        _ => Err(EventDecodeError::InvalidField {
+    expected: &'static str,
+    parse: impl FnOnce(&Value) -> Option<T>,
+) -> Result<Option<T>, EventDecodeError> {
+    let Some((wire, value)) = field else {
+        return Ok(None);
+    };
+    parse(value)
+        .map(Some)
+        .ok_or_else(|| EventDecodeError::InvalidField {
             event_type: event_type.to_owned(),
             field: wire,
-            expected: "string",
-        }),
-    }
-}
-
-fn decode_opt<T>(
-    event: &FeedEvent,
-    event_type: &'static str,
-    wires: &[&'static str],
-    expected: &'static str,
-    parse: fn(&Value) -> Option<T>,
-) -> Result<Option<T>, EventDecodeError> {
-    for &wire in wires {
-        if let Some(value) = event.get(wire)
-            && !value.is_null()
-        {
-            return parse(value)
-                .map(Some)
-                .ok_or_else(|| EventDecodeError::InvalidField {
-                    event_type: event_type.to_owned(),
-                    field: wire,
-                    expected,
-                });
-        }
-    }
-    Ok(None)
-}
-
-pub(super) fn decode_opt_f64(
-    event: &FeedEvent,
-    event_type: &'static str,
-    wires: &[&'static str],
-) -> Result<Option<f64>, EventDecodeError> {
-    decode_opt(event, event_type, wires, "f64", value_as_f64)
-}
-
-pub(super) fn decode_opt_i64(
-    event: &FeedEvent,
-    event_type: &'static str,
-    wires: &[&'static str],
-) -> Result<Option<i64>, EventDecodeError> {
-    decode_opt(event, event_type, wires, "i64", value_as_i64)
-}
-
-pub(super) fn decode_opt_str(
-    event: &FeedEvent,
-    event_type: &'static str,
-    wires: &[&'static str],
-) -> Result<Option<String>, EventDecodeError> {
-    decode_opt(event, event_type, wires, "string", |v| {
-        v.as_str().map(str::to_owned)
-    })
-}
-
-pub(super) fn decode_opt_bool(
-    event: &FeedEvent,
-    event_type: &'static str,
-    wires: &[&'static str],
-) -> Result<Option<bool>, EventDecodeError> {
-    decode_opt(event, event_type, wires, "bool", Value::as_bool)
-}
-
-pub(super) fn decode_opt_value(
-    event: &FeedEvent,
-    event_type: &'static str,
-    wires: &[&'static str],
-) -> Result<Option<Value>, EventDecodeError> {
-    decode_opt(event, event_type, wires, "value", |v| Some(v.clone()))
+            expected,
+        })
 }
 
 /// Defines a typed market event struct, its wire field list, and its `TryFrom<&FeedEvent>` decoder.
@@ -152,7 +90,7 @@ macro_rules! define_event {
         pub struct $name:ident ($event_type:literal) {
             $(
                 $(#[$fmeta:meta])*
-                $field:ident : $kind:ident => $($wire:literal)|+
+                $field:ident : $kind:ident => $wire:literal $(| $alias:literal)*
             ),* $(,)?
         }
     ) => {
@@ -172,7 +110,7 @@ macro_rules! define_event {
             pub const FIELDS: &'static [&'static str] = &[
                 "eventType",
                 "eventSymbol",
-                $($($wire),+),*
+                $($wire $(, $alias)*),*
             ];
         }
 
@@ -180,15 +118,32 @@ macro_rules! define_event {
             type Error = crate::feed::events::EventDecodeError;
 
             fn try_from(event: &crate::feed::FeedEvent) -> Result<Self, Self::Error> {
-                crate::feed::events::decode::check_event_type(event, $event_type)?;
+                use crate::feed::events::decode;
+                decode::check_event_type(event, $event_type)?;
+                let mut symbol = None;
+                $(let mut $field = None;)*
+                // First occurrence wins, even for nulls. Validate in declaration
+                // order so malformed rows report the same first error.
+                for (key, value) in event.iter() {
+                    match key {
+                        "eventSymbol" => { symbol.get_or_insert(value); }
+                        $($wire => { $field.get_or_insert(value); })*
+                        _ => {}
+                    }
+                }
                 Ok(Self {
-                    event_symbol: crate::feed::events::decode::decode_required_str(
-                        event,
-                        $event_type,
-                        "eventSymbol",
-                    )?,
+                    event_symbol: symbol.and_then(|v| v.as_str()).ok_or_else(||
+                        decode::EventDecodeError::InvalidField {
+                            event_type: $event_type.to_owned(),
+                            field: "eventSymbol",
+                            expected: "string",
+                        }
+                    )?.to_owned(),
                     $(
-                        $field: define_event!(@decode $kind, event, $event_type, &[$($wire),+])?,
+                        $field: define_event!(@decode $kind, $event_type,
+                            $field.filter(|v| !v.is_null()).map(|v| ($wire, v))
+                            $(.or_else(|| event.get($alias).filter(|v| !v.is_null()).map(|v| ($alias, v))))*
+                        )?,
                     )*
                 })
             }
@@ -201,20 +156,20 @@ macro_rules! define_event {
     (@ty bool) => { Option<bool> };
     (@ty value) => { Option<serde_json::Value> };
 
-    (@decode f64, $ev:expr, $et:expr, $wires:expr) => {
-        crate::feed::events::decode::decode_opt_f64($ev, $et, $wires)
+    (@decode f64, $et:expr, $field:expr) => {
+        decode::decode_opt($field, $et, "f64", decode::value_as_f64)
     };
-    (@decode i64, $ev:expr, $et:expr, $wires:expr) => {
-        crate::feed::events::decode::decode_opt_i64($ev, $et, $wires)
+    (@decode i64, $et:expr, $field:expr) => {
+        decode::decode_opt($field, $et, "i64", decode::value_as_i64)
     };
-    (@decode str, $ev:expr, $et:expr, $wires:expr) => {
-        crate::feed::events::decode::decode_opt_str($ev, $et, $wires)
+    (@decode str, $et:expr, $field:expr) => {
+        decode::decode_opt($field, $et, "string", |v| v.as_str().map(str::to_owned))
     };
-    (@decode bool, $ev:expr, $et:expr, $wires:expr) => {
-        crate::feed::events::decode::decode_opt_bool($ev, $et, $wires)
+    (@decode bool, $et:expr, $field:expr) => {
+        decode::decode_opt($field, $et, "bool", |v| v.as_bool())
     };
-    (@decode value, $ev:expr, $et:expr, $wires:expr) => {
-        crate::feed::events::decode::decode_opt_value($ev, $et, $wires)
+    (@decode value, $et:expr, $field:expr) => {
+        decode::decode_opt($field, $et, "value", |v| Some(v.clone()))
     };
 }
 

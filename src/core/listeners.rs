@@ -71,7 +71,7 @@ impl<F: ?Sized + Send + Sync + 'static> Listeners<F> {
             .map(|(_, f)| Arc::clone(f))
     }
 
-    pub(crate) fn ids(&self) -> Vec<ListenerId> {
-        self.entries.iter().map(|(id, _)| *id).collect()
+    pub(crate) fn ids(&self) -> impl ExactSizeIterator<Item = ListenerId> {
+        self.entries.iter().map(|(id, _)| *id)
     }
 }

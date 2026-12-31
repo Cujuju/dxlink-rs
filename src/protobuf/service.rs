@@ -132,24 +132,24 @@ impl DynamicService {
         method: &str,
         want_bidi: bool,
     ) -> Result<MethodDescriptor, ProtobufError> {
-        let service = self.service.full_name().to_owned();
+        let service = self.service.full_name();
         let Some(desc) = self.service.methods().find(|m| m.name() == method) else {
             return Err(ProtobufError::UnknownMethod {
-                service,
+                service: service.to_owned(),
                 method: method.to_owned(),
             });
         };
         let kind = method_kind(&desc);
         if kind == MethodKind::ClientStreaming {
             return Err(ProtobufError::UnsupportedMethodKind {
-                service,
+                service: service.to_owned(),
                 method: method.to_owned(),
                 method_kind: kind,
             });
         }
         if (kind == MethodKind::BidiStreaming) != want_bidi {
             return Err(ProtobufError::WrongMethodKind {
-                service,
+                service: service.to_owned(),
                 method: method.to_owned(),
                 method_kind: kind,
             });

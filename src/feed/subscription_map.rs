@@ -43,7 +43,21 @@ impl SubscriptionMap {
         self.by_position.insert(position, sub);
     }
 
+    pub(crate) fn extend(&mut self, batch: Self) {
+        if self.is_empty() {
+            // Reuse the pending index on initial subscription, reset or full replacement.
+            *self = batch;
+        } else {
+            for sub in batch.by_position.into_values() {
+                self.insert(sub);
+            }
+        }
+    }
+
     pub(crate) fn remove(&mut self, sub: &FeedSubscription) {
+        if self.positions.is_empty() {
+            return;
+        }
         if let Some(position) = self.positions.remove(&SubscriptionKey::from(sub)) {
             self.by_position.remove(&position);
         }

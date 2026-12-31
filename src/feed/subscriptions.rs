@@ -121,11 +121,11 @@ impl FeedInner {
         for sub in std::mem::take(&mut s.pending_remove).values() {
             s.subscriptions.remove(sub);
         }
-        for sub in std::mem::take(&mut s.pending_add).into_vec() {
-            s.subscriptions.insert(sub);
-        }
+        s.subscriptions.extend(std::mem::take(&mut s.pending_add));
         for sub in s.subscriptions.values() {
-            s.known_event_types.insert(sub.event_type.clone());
+            if !s.known_event_types.contains(&sub.event_type) {
+                s.known_event_types.insert(sub.event_type.clone());
+            }
         }
         reset
     }
@@ -141,13 +141,11 @@ impl FeedInner {
             }
             let reset = std::mem::take(&mut s.pending_reset);
             let removes = std::mem::take(&mut s.pending_remove).into_vec();
-            let adds = std::mem::take(&mut s.pending_add).into_vec();
+            let adds = s.pending_add.values().cloned().collect();
             for sub in &removes {
                 s.subscriptions.remove(sub);
             }
-            for sub in &adds {
-                s.subscriptions.insert(sub.clone());
-            }
+            s.subscriptions.extend(std::mem::take(&mut s.pending_add));
             let chunks = chunk_subscriptions(
                 reset,
                 removes,
@@ -158,14 +156,15 @@ impl FeedInner {
             for chunk in chunks {
                 let mut new_types = BTreeSet::new();
                 for sub in &chunk.add {
-                    if s.known_event_types.insert(sub.event_type.clone()) {
+                    if !s.known_event_types.contains(&sub.event_type) {
+                        s.known_event_types.insert(sub.event_type.clone());
                         new_types.insert(sub.event_type.clone());
                     }
                 }
                 if !new_types.is_empty() {
                     self.send_setup_if_needed(s, &new_types, effects);
                 }
-                self.queue_send(encode_subscription_chunk(&chunk), effects);
+                self.queue_send(encode_subscription_chunk(chunk), effects);
             }
         });
     }

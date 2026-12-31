@@ -19,7 +19,6 @@ pub(crate) const PROTOCOL_VERSION: &str = "0.1";
 pub(crate) const CLIENT_VERSION: &str = concat!("0.1-dxlink-rs/", env!("CARGO_PKG_VERSION"));
 pub(crate) const MIN_DEAD_PEER_CHECK_DELAY: Duration = Duration::from_millis(200);
 
-const REDACTED: &str = "<redacted>";
 pub(crate) const TIMER_HANDSHAKE: &str = "handshake";
 pub(crate) const TIMER_KEEPALIVE: &str = "keepalive";
 pub(crate) const TIMER_DEAD_PEER: &str = "dead_peer";
@@ -86,31 +85,6 @@ pub(crate) struct ClientState {
 }
 
 impl ClientState {
-    /// Server text with every sent auth token masked, in case the server echoes one back.
-    pub(crate) fn redact(&self, text: &str) -> String {
-        let mut redacted = String::with_capacity(text.len());
-        let mut masked_until = 0;
-        // Match against the original text, so overlapping tokens are masked as one span.
-        for (start, ch) in text.char_indices() {
-            let match_end = self
-                .sent_tokens
-                .iter()
-                .filter(|token| !token.is_empty() && text[start..].starts_with(token.as_str()))
-                .map(|token| start + token.len())
-                .max();
-            if let Some(end) = match_end {
-                if start >= masked_until {
-                    redacted.push_str(REDACTED);
-                }
-                masked_until = masked_until.max(end);
-            }
-            if start >= masked_until {
-                redacted.push(ch);
-            }
-        }
-        redacted
-    }
-
     /// Whether the server has authorized this connection, so channels can be requested.
     pub(crate) fn can_request_channels(&self) -> bool {
         self.established
