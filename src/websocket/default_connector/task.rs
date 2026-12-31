@@ -11,7 +11,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
 use super::{ConnectorInner, FrameDirection, TransportError, invoke_listener};
 use crate::core::loggable_url;
-use crate::websocket::WireMessage;
+use crate::websocket::feed_json::Decoder;
 
 /// Upper bound on flushing queued frames and the closing handshake when a session ends.
 const STOP_FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
@@ -67,6 +67,7 @@ pub(super) async fn run_attempt(
         invoke_listener(|| listener());
     }
 
+    let mut decoder = Decoder::default();
     loop {
         if stop_requested(&mut stop_rx) {
             shutdown_and_flush(&mut ws_stream, &mut rx).await;
@@ -88,7 +89,7 @@ pub(super) async fn run_attempt(
                 }
             }
             inbound = ws_stream.next() => {
-                if !handle_inbound(&inner, generation, inbound) {
+                if !handle_inbound(&inner, generation, inbound, &mut decoder) {
                     // Sends the reply to a peer's close frame; tungstenite only queues it.
                     let _ = timeout(STOP_FLUSH_TIMEOUT, ws_stream.flush()).await;
                     return;
@@ -133,12 +134,13 @@ fn handle_inbound(
     inner: &ConnectorInner,
     generation: u64,
     inbound: Option<Result<Message, WsError>>,
+    decoder: &mut Decoder,
 ) -> bool {
     match inbound {
         Some(Ok(Message::Text(text))) => {
             let raw = text.as_str();
             inner.emit_frame(generation, FrameDirection::Inbound, raw);
-            match serde_json::from_str::<WireMessage>(raw) {
+            match decoder.decode(raw) {
                 Ok(message) => inner.emit_message(generation, message),
                 Err(err) => {
                     tracing::warn!(

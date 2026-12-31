@@ -5,6 +5,7 @@ mod client;
 mod config;
 mod connector;
 mod default_connector;
+mod feed_json;
 mod messages;
 #[cfg(test)]
 mod tests;

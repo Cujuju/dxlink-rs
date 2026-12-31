@@ -4,7 +4,7 @@ The 100× target was not reached. These numbers measure client work on one machi
 
 ## Reproduce
 
-Use the same Rust toolchain, dependency resolution and machine for both revisions. Copy the entire `examples/performance` directory into the base checkout. No manifest changes are needed.
+Use the same Rust toolchain, dependency resolution and machine for both revisions. Copy the entire `examples/performance` directory into the base checkout. If the checkout predates the connector decoder, also copy `src/websocket/feed_json.rs` to the same path. Only the example includes it on those revisions. No manifest changes are needed.
 
 ```sh
 cargo run --release --example performance --all-features
@@ -125,3 +125,52 @@ The 4–5× target remains out of reach for complete delivery in these runs. For
 | Two saturated streams | 1,539 | 721 | 481 | 450,171 | 195,291 | 189,501 |
 
 Sharing each row individually made listener delivery slower in the prototype. The final implementation groups scalar rows into pages and stores identical leading strings once per page. Keeping one event can retain its neighbors. A 4 KiB budget for JSON value slots and string contents limits that cost. Single, nested and oversized rows use independent storage. The budget excludes the layout, allocator overhead and reference counts.
+
+## Default connector JSON and message ownership
+
+The default WebSocket connector recognizes minified `FEED_DATA` with flat COMPACT arrays or flat FULL objects. It handles the two common orders of `type` and `channel` followed by `data`. It falls back to Serde for other envelopes, reserved keys, escaped strings, nested values and unsupported syntax. A late fallback can scan part of the input twice. Custom connectors control their own JSON parsing. Public `WireMessage` deserialization is unchanged.
+
+The decoder remembers only the first array's length from the last successful COMPACT frame on that connection. The next reservation is bounded by the input size and 1 MiB. The first frame and changes in batch size can require more allocations than these steady-state measurements.
+
+To compare with older revisions, run the ordinary cases on the older library and the corresponding `connector` cases here. The example includes the connector's decoder directly to exclude socket I/O. On older revisions ignore the `connector` cases, which also compile the new decoder.
+
+| Older case | New case |
+|---|---|
+| receive compact JSON | connector compact JSON |
+| full listener | connector full listener |
+| compact listener | connector listener |
+| two saturated streams | connector saturated |
+| compact single | connector single |
+| quote JSON | connector quote JSON |
+| quote listener | connector quote listener |
+
+The Quote block uses 100 different symbols, eight fields and varying fractional prices. For the comparison below I linked all three release builds into one process on one logical processor. The same fixtures ran in all six build orders three times each. Each sample doubled iterations until a loop lasted at least 20 ms. Times are medians of 18 samples. Factors are medians of the 18 paired ratios, so dividing the displayed times can give a different result. The original build used `1a4ceb5` and the prior build used `72ea3a7` (#22). All builds used Rust 1.88.0 with identical dependencies and optimization settings.
+
+| Case | Original ns | #22 ns | New ns | vs original | vs #22 | Faster than #22 |
+|---|---:|---:|---:|---:|---:|---:|
+| Candle JSON | 81,723 | 47,103 | 37,797 | 2.21× | 1.29× | 18/18 |
+| FULL listener | 417,629 | 239,542 | 230,139 | 1.82× | 1.06× | 16/18 |
+| Candle listener | 93,394 | 60,193 | 48,372 | 1.95× | 1.24× | 18/18 |
+| Two saturated streams | 141,689 | 58,033 | 47,331 | 3.00× | 1.23× | 17/18 |
+| One candle | 2,256 | 1,538 | 1,036 | 2.19× | 1.49× | 18/18 |
+| Quote JSON | 36,648 | 24,420 | 20,774 | 1.77× | 1.18× | 18/18 |
+| Quote listener | 50,200 | 33,020 | 29,245 | 1.72× | 1.13× | 18/18 |
+
+A COMPACT-only prototype improved candle delivery more but made FULL delivery slower in 17 of 18 paired rounds (0.95× vs #22). The final decoder handles both flat formats. FULL still builds maps and allocates their keys. Its smaller gain is sensitive to machine load. The shared host produced occasional large timing spikes, so treat all factors as estimates.
+
+The 4–5× delivery goal remains open. For the original 93 µs candle listener median, 4× would allow about 23 µs. Parsing alone took 38 µs on the final version.
+
+Allocation requests per warmed operation, including reallocations, measured separately with the example's counting allocator.
+
+| Case | Original calls | #22 calls | New calls | Original bytes | #22 bytes | New bytes |
+|---|---:|---:|---:|---:|---:|---:|
+| Candle JSON | 327 | 315 | 306 | 264,751 | 133,423 | 56,815 |
+| Candle listener | 736 | 480 | 469 | 326,755 | 189,493 | 112,837 |
+| Two saturated streams | 1,539 | 481 | 471 | 450,171 | 189,501 | 112,901 |
+| One candle | 31 | 21 | 16 | 6,109 | 3,661 | 2,173 |
+| FULL listener | 5,425 | 2,734 | 2,732 | 972,933 | 284,546 | 284,498 |
+| Channel receive | 14 | 10 | 9 | 1,982 | 1,398 | 1,374 |
+
+For Quote delivery on this branch the same input requested 96,649 bytes in 338 calls with Serde and 56,777 bytes in 330 calls with the connector decoder.
+
+A single channel recipient or FEED recipient takes ownership directly. Multiple recipients still share a batch. Storing the owned variant inline makes queue entries larger. With Serde, two drained streams used one fewer allocation but requested 8 more bytes than #22. The public channel callback borrows its message, so retained events still need independent storage. The decoder still builds owned JSON values before delivery.

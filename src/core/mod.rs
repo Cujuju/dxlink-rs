@@ -15,7 +15,7 @@ mod tests;
 
 pub(crate) use dispatcher::{Dispatcher, Effects, push_send};
 pub use listeners::ListenerId;
-pub(crate) use listeners::Listeners;
+pub(crate) use listeners::{Delivery, Listeners, distribute};
 pub use logger::{LogLevel, Logger, loggable_url};
 pub use scheduler::{DefaultScheduler, Scheduler};
 pub use traits::{DXLinkChannel, DXLinkClient};
