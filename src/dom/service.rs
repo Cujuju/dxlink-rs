@@ -257,21 +257,8 @@ impl Inner {
         }
     }
 
-    fn parse_payload<T: serde::de::DeserializeOwned>(&self, msg: &ChannelMessage) -> Option<T> {
-        match serde_json::from_value(Value::Object(msg.payload.clone())) {
-            Ok(v) => Some(v),
-            Err(err) => {
-                self.logger.warn(format!(
-                    "failed to parse {} message: {err}",
-                    msg.message_type
-                ));
-                None
-            }
-        }
-    }
-
     fn handle_config(self: &Arc<Self>, msg: &ChannelMessage) {
-        let Some(parsed): Option<DomConfigMessage> = self.parse_payload(msg) else {
+        let Some(parsed): Option<DomConfigMessage> = msg.parse_payload(&self.logger) else {
             return;
         };
         self.dispatcher.transact(|s, effects| {
@@ -304,7 +291,7 @@ impl Inner {
     }
 
     fn handle_snapshot(self: &Arc<Self>, msg: &ChannelMessage) {
-        let Some(parsed): Option<DomSnapshotMessage> = self.parse_payload(msg) else {
+        let Some(parsed): Option<DomSnapshotMessage> = msg.parse_payload(&self.logger) else {
             return;
         };
         let snapshot = Arc::new(parsed);

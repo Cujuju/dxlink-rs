@@ -134,14 +134,13 @@ pub(super) fn encode_typed<Req: prost::Message + ReflectMessage>(
     method: &str,
 ) -> Result<Value, ProtobufError> {
     let desc = request.descriptor();
-    let msg_name = desc.full_name().to_owned();
-    let mut dynamic = DynamicMessage::new(desc);
+    let mut dynamic = DynamicMessage::new(desc.clone());
     dynamic
         .transcode_from(request)
-        .map_err(|err| encode_err(msg_name.clone(), service, method, err))?;
+        .map_err(|err| encode_err(desc.full_name().to_owned(), service, method, err))?;
     dynamic
         .serialize_with_options(serde_json::value::Serializer, options)
-        .map_err(|err| encode_err(msg_name, service, method, err))
+        .map_err(|err| encode_err(desc.full_name().to_owned(), service, method, err))
 }
 
 fn extract_type_url_name(type_url: &str) -> Option<&str> {

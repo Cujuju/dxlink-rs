@@ -5,6 +5,7 @@ pub(crate) mod effects;
 pub(crate) mod handlers;
 pub(crate) mod lifecycle;
 pub(crate) mod protocol;
+mod redaction;
 pub(crate) mod state;
 
 use std::sync::Arc;

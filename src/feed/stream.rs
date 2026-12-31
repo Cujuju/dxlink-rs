@@ -15,7 +15,7 @@ use super::service::DXLinkFeed;
 use super::types::StreamPolicy;
 
 struct StreamQueue {
-    batches: VecDeque<Vec<FeedEvent>>,
+    batches: VecDeque<Arc<Vec<FeedEvent>>>,
     closed: bool,
     waker: Option<Waker>,
 }
@@ -39,7 +39,7 @@ impl StreamInner {
         }
     }
 
-    pub(crate) fn push(&self, batch: Vec<FeedEvent>) {
+    pub(crate) fn push(&self, batch: Arc<Vec<FeedEvent>>) {
         let waker = {
             let mut q = self
                 .queue
@@ -122,7 +122,8 @@ impl Stream for FeedEventStream {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(batch) = q.batches.pop_front() {
-            Poll::Ready(Some(batch))
+            drop(q);
+            Poll::Ready(Some(Arc::unwrap_or_clone(batch)))
         } else if q.closed {
             Poll::Ready(None)
         } else {

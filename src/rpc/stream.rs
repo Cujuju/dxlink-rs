@@ -25,7 +25,7 @@ pub(super) struct ColdCall {
     pub(super) method: String,
     pub(super) retry: bool,
     pub(super) input: CallInput,
-    pub(super) logger: Logger,
+    pub(super) logger: Arc<Logger>,
 }
 
 impl ColdCall {

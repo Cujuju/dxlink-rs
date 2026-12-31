@@ -10,19 +10,28 @@ pub(crate) type Effect = Box<dyn FnOnce() + Send + 'static>;
 /// Collector for side effects queued during a [`Dispatcher::transact`] call.
 #[derive(Default)]
 pub(crate) struct Effects {
-    items: Vec<Effect>,
+    // A message usually queues one callback. A send also schedules its keepalive.
+    first: Option<Effect>,
+    second: Option<Effect>,
+    rest: Vec<Effect>,
 }
 
 impl Effects {
     pub(crate) fn new() -> Self {
-        Self { items: Vec::new() }
+        Self::default()
     }
 
     pub(crate) fn push<F>(&mut self, effect: F)
     where
         F: FnOnce() + Send + 'static,
     {
-        self.items.push(Box::new(effect));
+        if self.first.is_none() {
+            self.first = Some(Box::new(effect));
+        } else if self.second.is_none() {
+            self.second = Some(Box::new(effect));
+        } else {
+            self.rest.push(Box::new(effect));
+        }
     }
 }
 
@@ -58,51 +67,45 @@ impl<S> Dispatcher<S> {
     /// then drains the queue if no other drainer is active.
     pub(crate) fn transact<R>(&self, f: impl FnOnce(&mut S, &mut Effects) -> R) -> R {
         let mut local = Effects::new();
-        let (result, should_drain) = {
+        let (result, first) = {
             let mut state = lock_mutex(&self.state);
             let result = f(&mut state, &mut local);
-            let should_drain = if local.items.is_empty() {
-                false
-            } else {
-                let mut queue = lock_mutex(&self.queue);
-                queue.items.extend(local.items);
-                if queue.draining {
-                    false
-                } else {
-                    queue.draining = true;
-                    true
-                }
+            let Some(first) = local.first else {
+                return result;
             };
-            (result, should_drain)
+            let mut queue = lock_mutex(&self.queue);
+            let start = if queue.draining {
+                queue.items.push_back(first);
+                None
+            } else {
+                queue.draining = true;
+                Some(first)
+            };
+            if let Some(second) = local.second {
+                queue.items.push_back(second);
+                queue.items.extend(local.rest);
+            }
+            (result, start)
         };
-
-        if should_drain {
-            self.drain();
+        if let Some(first) = first {
+            self.drain(first);
         }
         result
     }
 
-    fn drain(&self) {
+    fn drain(&self, mut effect: Effect) {
         loop {
-            let next = {
-                let mut queue = lock_mutex(&self.queue);
-                if let Some(effect) = queue.items.pop_front() {
-                    Some(effect)
-                } else {
-                    // Checking empty and clearing `draining` happen under one lock.
-                    queue.draining = false;
-                    None
-                }
-            };
-
-            let Some(effect) = next else {
-                break;
-            };
-
             if let Err(payload) = catch_unwind(AssertUnwindSafe(effect)) {
                 let msg = panic_message(&payload);
                 tracing::error!("panic in dispatched effect: {msg}");
             }
+            let mut queue = lock_mutex(&self.queue);
+            let Some(next) = queue.items.pop_front() else {
+                // Checking empty and clearing draining happen under one lock.
+                queue.draining = false;
+                return;
+            };
+            effect = next;
         }
     }
 }
@@ -138,4 +141,26 @@ pub(crate) fn push_send(
             log.debug(format!("skipped {msg_type} send: {err}"));
         }
     });
+}
+
+#[test]
+fn reentrant_effects_follow_the_entire_original_batch() {
+    let dispatcher = Arc::new(Dispatcher::new(Vec::new()));
+    let nested = Arc::clone(&dispatcher);
+    dispatcher.transact(|_, effects| {
+        effects.push(move || {
+            nested.transact(|log, more| {
+                log.push(1);
+                for n in 4..=6 {
+                    let inner = Arc::clone(&nested);
+                    more.push(move || inner.transact(|log, _| log.push(n)));
+                }
+            });
+        });
+        for n in 2..=3 {
+            let inner = Arc::clone(&dispatcher);
+            effects.push(move || inner.transact(|log, _| log.push(n)));
+        }
+    });
+    dispatcher.read(|log| assert_eq!(log, &[1, 2, 3, 4, 5, 6]));
 }

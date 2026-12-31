@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use serde_json::{Map, Value};
+use serde_json::Map;
 
 use crate::core::{
     ChannelMessage, ChannelState, DXLinkChannel, Dispatcher, Effects, ListenerId, Listeners,
@@ -181,24 +181,11 @@ impl Inner {
         }
     }
 
-    fn parse_payload<T: serde::de::DeserializeOwned>(&self, msg: &ChannelMessage) -> Option<T> {
-        match serde_json::from_value(Value::Object(msg.payload.clone())) {
-            Ok(v) => Some(v),
-            Err(err) => {
-                self.logger.warn(format!(
-                    "failed to parse {} message: {err}",
-                    msg.message_type
-                ));
-                None
-            }
-        }
-    }
-
     fn dispatch_parsed<T>(self: &Arc<Self>, msg: &ChannelMessage, select: ListenerSelect<T>)
     where
         T: serde::de::DeserializeOwned + Send + Sync + 'static,
     {
-        let Some(parsed): Option<T> = self.parse_payload(msg) else {
+        let Some(parsed): Option<T> = msg.parse_payload(&self.logger) else {
             return;
         };
         let payload = Arc::new(parsed);
@@ -211,7 +198,7 @@ impl Inner {
     }
 
     fn handle_config(self: &Arc<Self>, msg: &ChannelMessage) {
-        let Some(parsed): Option<IndiChartConfigMessage> = self.parse_payload(msg) else {
+        let Some(parsed): Option<IndiChartConfigMessage> = msg.parse_payload(&self.logger) else {
             return;
         };
         self.dispatcher.transact(|s, effects| {
@@ -236,7 +223,8 @@ impl Inner {
     }
 
     fn handle_indicators(self: &Arc<Self>, msg: &ChannelMessage) {
-        let Some(parsed): Option<IndiChartIndicatorsMessage> = self.parse_payload(msg) else {
+        let Some(parsed): Option<IndiChartIndicatorsMessage> = msg.parse_payload(&self.logger)
+        else {
             return;
         };
         self.dispatcher.transact(|s, effects| {
@@ -255,7 +243,7 @@ impl Inner {
 fn notify_all<T: Send + Sync + 'static>(
     effects: &mut Effects,
     inner: &Arc<Inner>,
-    ids: Vec<ListenerId>,
+    ids: impl Iterator<Item = ListenerId>,
     payload: Arc<T>,
     select: ListenerSelect<T>,
 ) {

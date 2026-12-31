@@ -19,7 +19,7 @@ pub(crate) fn publish_client_error(
     error: DXLinkError,
 ) {
     let ids = s.error_listeners.ids();
-    if ids.is_empty() {
+    if ids.len() == 0 {
         let url = s
             .last_loggable_url
             .clone()
@@ -56,7 +56,7 @@ pub(crate) fn publish_channel_error(
         return;
     };
     let ids = ch.error_listeners.ids();
-    if ids.is_empty() {
+    if ids.len() == 0 {
         let url = s
             .last_loggable_url
             .clone()

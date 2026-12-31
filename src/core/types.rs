@@ -149,6 +149,23 @@ pub struct ChannelMessage {
 }
 
 impl ChannelMessage {
+    /// Decode a typed payload directly from the borrowed channel message.
+    pub(crate) fn parse_payload<T: serde::de::DeserializeOwned>(
+        &self,
+        logger: &super::Logger,
+    ) -> Option<T> {
+        match T::deserialize(&self.payload) {
+            Ok(value) => Some(value),
+            Err(err) => {
+                logger.warn(format!(
+                    "failed to parse {} message: {err}",
+                    self.message_type
+                ));
+                None
+            }
+        }
+    }
+
     /// Creates a channel message from a wire type and JSON object payload.
     pub fn new(message_type: impl Into<String>, payload: Map<String, Value>) -> Self {
         Self {
@@ -209,4 +226,28 @@ impl Default for ChannelOptions {
     fn default() -> Self {
         Self { reconnect: true }
     }
+}
+
+#[test]
+fn borrowed_payload_preserves_nested_unknown_fields_and_rejects_invalid_numbers() {
+    use crate::dom::DomOrder;
+    use serde_json::json;
+    let logger = super::Logger::new("test", super::LogLevel::Warn);
+    let mut msg = ChannelMessage::new(
+        "order",
+        Map::from_iter([
+            ("price".to_owned(), json!("NaN")),
+            ("size".to_owned(), Value::Null),
+            (
+                "custom".to_owned(),
+                json!({"values":[null,9007199254740993_i64]}),
+            ),
+        ]),
+    );
+    let order: DomOrder = msg.parse_payload(&logger).unwrap();
+    assert!(order.price.unwrap().is_nan());
+    assert!(order.size.is_none());
+    assert_eq!(order.extra["custom"], msg.payload["custom"]);
+    msg.payload.insert("price".to_owned(), json!(false));
+    assert!(msg.parse_payload::<DomOrder>(&logger).is_none());
 }

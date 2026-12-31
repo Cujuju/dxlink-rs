@@ -162,7 +162,7 @@ impl FeedInner {
                         self.options.max_send_subscription_chunk_size,
                     );
                     for chunk in chunks {
-                        self.queue_send(encode_subscription_chunk(&chunk), effects);
+                        self.queue_send(encode_subscription_chunk(chunk), effects);
                     }
                 }
             }
@@ -222,19 +222,10 @@ impl FeedInner {
             if events.is_empty() {
                 return;
             }
-            let listener_ids = s.event_listeners.ids();
-            let streams: Vec<Arc<StreamInner>> =
-                s.streams.iter().map(|(_, st)| Arc::clone(st)).collect();
-
-            if listener_ids.is_empty() && streams.len() == 1 {
-                if let Some(stream) = streams.into_iter().next() {
-                    effects.push(move || stream.push(events));
-                }
-                return;
-            }
-
+            // Streams only need independent ownership when polled. Dropped batches
+            // never need to be copied, and the last consumer takes the original.
             let batch = Arc::new(events);
-            for id in listener_ids {
+            for id in s.event_listeners.ids() {
                 let inner = Arc::clone(self);
                 let batch = Arc::clone(&batch);
                 effects.push(move || {
@@ -244,9 +235,10 @@ impl FeedInner {
                     }
                 });
             }
-            for stream in streams {
+            for (_, stream) in &s.streams {
+                let stream = Arc::clone(stream);
                 let batch = Arc::clone(&batch);
-                effects.push(move || stream.push((*batch).clone()));
+                effects.push(move || stream.push(batch));
             }
         });
     }

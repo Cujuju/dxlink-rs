@@ -32,7 +32,7 @@ pub(super) struct CallShared {
     pub(super) single_payload: Option<Value>,
     pub(super) output_tx: mpsc::UnboundedSender<Event>,
     pub(super) state_tx: Option<Arc<watch::Sender<ChannelState>>>,
-    pub(super) logger: Logger,
+    pub(super) logger: Arc<Logger>,
     pub(super) dispatcher: Dispatcher<CallState>,
 }
 
@@ -64,7 +64,7 @@ impl CallShared {
             ChannelState::Opened => {
                 if let Some(payload) = self.single_payload.clone() {
                     let channel = Arc::clone(&self.channel);
-                    let logger = self.logger.clone();
+                    let logger = Arc::clone(&self.logger);
                     effects.push(move || {
                         if channel.send(make_channel_data(payload)).is_err() {
                             logger.debug("RPC request send skipped: channel no longer opened");
@@ -96,19 +96,15 @@ impl CallShared {
             return;
         };
 
-        let mut payload = Some(payload);
         self.dispatcher.transact(|s, effects| {
             if s.ended {
                 return;
             }
-            if let Some(payload) = payload.take() {
-                let output_tx = self.output_tx.clone();
-                effects.push(move || {
-                    let _ = output_tx.send(Event::Data(payload));
-                });
-            }
+            let output_tx = self.output_tx.clone();
+            effects.push(move || {
+                let _ = output_tx.send(Event::Data(payload));
+            });
         });
-        drop(payload);
     }
 
     pub(super) fn on_channel_error(&self, err: &DXLinkError) {

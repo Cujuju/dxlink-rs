@@ -80,7 +80,7 @@ impl std::error::Error for RpcError {
 pub struct RpcService {
     client: Arc<dyn DXLinkClient>,
     service: Arc<str>,
-    logger: Logger,
+    logger: Arc<Logger>,
 }
 
 impl RpcService {
@@ -95,7 +95,7 @@ impl RpcService {
         Self {
             client,
             service: Arc::from(service),
-            logger,
+            logger: Arc::new(logger),
         }
     }
 
@@ -189,7 +189,7 @@ impl RpcService {
             method: method.to_owned(),
             retry: options.retry,
             input: CallInput::Single(payload),
-            logger: self.logger.clone(),
+            logger: Arc::clone(&self.logger),
         };
         RpcStream {
             inner: RawRpcStream::cold(cold),
@@ -209,7 +209,7 @@ impl RpcService {
             method: method.to_owned(),
             retry: false,
             input: CallInput::Stream(Box::pin(input)),
-            logger: self.logger.clone(),
+            logger: Arc::clone(&self.logger),
         };
         RpcStream {
             inner: RawRpcStream::cold(cold),

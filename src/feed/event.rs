@@ -25,6 +25,23 @@ impl FeedEvent {
         }
     }
 
+    /// Adjacent FULL rows often have the same schema. Compare keys in iteration
+    /// order so values stay aligned even with serde_json's preserve_order feature.
+    pub(super) fn from_full(map: &Map<String, Value>, previous: Option<&Self>) -> Self {
+        let kind = map.get("eventType").and_then(Value::as_str).unwrap_or("");
+        let event_type = match previous {
+            Some(prev) if prev.event_type() == kind => Arc::clone(&prev.event_type),
+            _ => Arc::from(kind),
+        };
+        let names = match previous {
+            Some(prev) if prev.names.len() == map.len() && prev.names.iter().eq(map.keys()) => {
+                Arc::clone(&prev.names)
+            }
+            _ => map.keys().cloned().collect(),
+        };
+        Self::new(event_type, names, map.values().cloned().collect())
+    }
+
     /// Returns the event type.
     pub fn event_type(&self) -> &str {
         &self.event_type
