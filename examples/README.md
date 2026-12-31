@@ -2,6 +2,12 @@
 
 Examples for the `dxlink-rs` API.
 
+## Probe a server
+
+Run `cargo run -p probe` from the workspace root to stream AAPL quotes and trades.
+The [probe guide](../probe/README.md) covers event selection, order books, chart
+indicators, JSON lines and a timed soak with forced reconnects.
+
 ## Running the basic example
 
 By default, `basic` connects to the public dxFeed demo server without a token,
