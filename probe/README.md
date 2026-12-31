@@ -55,4 +55,6 @@ snapshot in each third. It keeps the original subscriptions and history start.
 The exit status is nonzero for errors, unexpected reconnect counts, a missing
 event type in any session, incomplete or repeated snapshots, missing candles or
 repeated older candles. Silence and identical ticker values are diagnostic.
-Transport, channel and decoding failures end the run early with a report.
+Transport errors, channel errors and invalid events delivered to the probe end
+the run early with a report. The probe cannot count malformed frames the
+library drops before delivery.
