@@ -1,0 +1,66 @@
+# Node feed binding
+
+Experimental CommonJS add-on with TypeScript declarations. Build from source with Node 24 or newer (Node-API 10 headers), a C compiler and stable Rust. The build script targets macOS and Linux. Set `NODE_INCLUDE_DIR` if the headers are outside Node's install prefix.
+
+From this directory run `node build.mjs`. The isolated Cargo workspace uses the library in this checkout. There are no npm runtime dependencies.
+
+```ts
+import { openFeed } from './index.js'
+
+const feed = openFeed({
+  url,
+  token,
+  subscriptions: [{ type: 'Quote', symbol: 'AAPL' }],
+  fields: { Quote: ['eventSymbol', 'bidPrice', 'askPrice'] },
+}, events => {
+  for (const row of events) console.log(row.eventSymbol, row.bidPrice)
+}, error => console.error(error.message))
+
+// During application shutdown
+feed.close()
+```
+
+Each handle starts one connection with a fixed subscription list. Contracts are AUTO (default), HISTORY, TICKER and STREAM. The Rust client handles reconnects. Errors arrive through the error callback. Always call `close()`, including after terminal errors. It cancels pending delivery and joins the feed thread. Pending native operations such as DNS may delay close.
+
+| Mode | One callback delivers |
+| --- | --- |
+| `single` | One object per decoded event |
+| `batch` (default) | One object array per decoded message |
+| `packed` | One group with a Node-owned copy of its numeric data |
+| `shared` | The same layout with the Rust numeric allocation transferred to an external ArrayBuffer |
+
+Packed groups preserve order and split at a change of event type or field layout. Read a numeric cell at `values[row * fields.length + column]`. Read other fields via `columns[name][row]`. A single nonnumeric value moves the whole field to `columns` for that group. JSON numbers have JavaScript Number precision. Special strings such as `"NaN"` remain strings.
+
+Both packed modes build a new row-major Float64Array payload from decoded events. Only the last numeric copy is eliminated in shared mode. Rust relinquishes access. The backing stays valid across later callbacks and close until Node finalizes it. This is not a SharedArrayBuffer. Strings and other metadata still cross as JS values. Shared mode requires external buffers and is disabled in Electron.
+
+A dedicated current-thread Tokio runtime feeds a FIFO Node thread-safe function. At 256 outstanding callbacks (one full largest replay frame in single mode), the producer waits for JS. Slow consumers can delay keepalives and trigger disconnects. The queue bounds callback count, not bytes. This API offers no gap recovery.
+
+## Validation and replay
+
+From the repository root, with TypeScript available on PATH for the declaration check:
+
+```sh
+npm ci --prefix tests/parity
+node bindings/node/build.mjs
+node --expose-gc --test --test-timeout=10000 bindings/node/test.mjs
+tsc --strict --noEmit --target es2022 --module nodenext bindings/node/types.test.ts
+cargo clippy --manifest-path bindings/node/Cargo.toml --all-targets -- -D warnings
+```
+
+The harness uses the parity lockfile's `ws` and `@dxfeed/dxlink-api` 0.10.0. Set `BETA_MANIFEST` to the absolute path of an existing package.json that resolves `@dxfeed/dxlink-websocket-client` 1.0.0-beta.4. No credentials or upstream connection are needed.
+
+```sh
+node bindings/node/bench/run.mjs --smoke
+node bindings/node/bench/run.mjs > comparison.jsonl
+node bindings/node/bench/summary.mjs comparison.jsonl
+```
+
+The loopback server replays deterministic single-kind COMPACT messages cycling Quote, Trade and Greeks. Subscribing starts the fixture, which rotates through 256 synthetic symbols independently of the requested symbols. Each run has a fresh client process. Both Rust paths build together in release mode. Seven rounds rotate every client through every position at each width.
+
+| Events per message | Warmup messages | Timed bulk messages |
+| ---: | ---: | ---: |
+| 1 | 9,600 | 76,800 |
+| 32 | 3,072 | 15,360 |
+| 256 | 768 | 3,072 |
+
+After warmup, 576 individual messages measure send-to-stdout-ack latency including loopback transport, consumption and pipe scheduling. Bulk throughput spans the first send through the final acknowledgement. The consumer checks event type and symbol order for every row and accumulates a fixed-point checksum of bidPrice, price or delta. The summary checks balanced order and reports medians of per-run throughput, p50 and p99. Results include server costs and client scheduling. They exclude live networking, application handlers and reconstruction of objects from packed groups.
