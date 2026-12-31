@@ -42,6 +42,22 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --all-features
 
+  node_binding:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: npm ci --prefix tests/parity
+      - run: cargo fmt --manifest-path bindings/node/Cargo.toml --check
+      - run: cargo clippy --manifest-path bindings/node/Cargo.toml --all-targets -- -D warnings
+      - run: node bindings/node/build.mjs
+      - run: node --expose-gc --test --test-timeout=10000 bindings/node/test.mjs
+
   parity:
     runs-on: ubuntu-latest
     steps:
