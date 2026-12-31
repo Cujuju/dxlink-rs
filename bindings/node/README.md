@@ -1,6 +1,6 @@
 # Node feed binding
 
-Experimental CommonJS add-on with TypeScript declarations. Build from source with Node 24 or newer (Node-API 10 headers), a C compiler and stable Rust. The build script targets macOS and Linux. Set `NODE_INCLUDE_DIR` if the headers are outside Node's install prefix.
+Experimental CommonJS add-on with TypeScript declarations. Build from source with Node 24 or newer (Node-API 10) and stable Rust. The build script targets macOS and Linux. The `napi`, `napi-derive` and `napi-build` crates are confined to the add-on.
 
 From this directory run `node build.mjs`. The isolated Cargo workspace uses the library in this checkout. There are no npm runtime dependencies.
 
@@ -31,9 +31,9 @@ Each handle starts one connection with a fixed subscription list. Contracts are 
 
 Packed groups preserve order and split at a change of event type or field layout. Read a numeric cell at `values[row * fields.length + column]`. Read other fields via `columns[name][row]`. A single nonnumeric value moves the whole field to `columns` for that group. JSON numbers have JavaScript Number precision. Special strings such as `"NaN"` remain strings.
 
-Both packed modes build a new row-major Float64Array payload from decoded events. Only the last numeric copy is eliminated in shared mode. Rust relinquishes access. The backing stays valid across later callbacks and close until Node finalizes it. This is not a SharedArrayBuffer. Strings and other metadata still cross as JS values. Shared mode requires external buffers and is disabled in Electron.
+Both packed modes build a new row-major Float64Array payload from decoded events. Shared mode eliminates the last numeric copy. Rust relinquishes access. The backing stays valid across later callbacks and close until Node finalizes it. Strings and metadata still cross as JS values. Shared mode is disabled in Electron. If napi-rs copies a nonempty buffer because the runtime rejects external storage, the binding detects the changed address and reports an error.
 
-A dedicated current-thread Tokio runtime feeds a FIFO Node thread-safe function. At 256 outstanding callbacks (one full largest replay frame in single mode), the producer waits for JS. Slow consumers can delay keepalives and trigger disconnects. The queue bounds callback count, not bytes. This API offers no gap recovery.
+A dedicated Tokio thread queues payloads in Rust and signals Node through a thread-safe function. At 256 queued deliveries (one full largest replay frame in single mode), the producer waits for JS. Slow consumers can delay keepalives and trigger disconnects. The queue limits delivery count. Byte usage depends on message size. This API offers no gap recovery.
 
 ## Validation and replay
 

@@ -1,6 +1,6 @@
 'use strict'
 
-const open = require('./target/dxlink.node')
+const { open } = require('./target/dxlink.node')
 
 exports.openFeed = function openFeed(options, onData, onError) {
   if (typeof onData !== 'function' || typeof onError !== 'function') {
@@ -17,7 +17,7 @@ exports.openFeed = function openFeed(options, onData, onError) {
   let closed = false
   const close = open(JSON.stringify({ url, mode, contract, subscriptions, fields, token }), (error, data) => {
     if (closed) return
-    if (error !== undefined) return onError(new Error(error))
+    if (error) return onError(error)
     onData(data)
   })
   return {

@@ -1,9 +1,19 @@
 //! Node owns the session. Only its dedicated Tokio thread calls the queue producer.
 mod values;
 
+use napi::{
+    Env, Error, Result, Status,
+    bindgen_prelude::Function,
+    threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode},
+};
+use napi_derive::napi;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::ffi::c_void;
-use std::sync::{Arc, Condvar, Mutex};
+use std::rc::Rc;
+use std::sync::{
+    Arc,
+    mpsc::{self, Receiver, SyncSender},
+};
 use std::thread::{self, JoinHandle};
 
 use dxlink_rs::{
@@ -40,69 +50,22 @@ enum Delivery {
     Packed(Packed, bool),
 }
 
-struct Packet {
-    delivery: Delivery,
-    capacity: Arc<Capacity>,
-}
-
 // Allow one largest replay frame of single-event callbacks before applying backpressure.
-// Cancellation must wake a producer even when the JS thread stops draining.
 const MAX_PENDING: usize = 256;
-struct Capacity {
-    pending: Mutex<Option<usize>>,
-    ready: Condvar,
-}
 
-impl Drop for Packet {
-    fn drop(&mut self) {
-        if let Some(n) = self.capacity.pending.lock().unwrap().as_mut() {
-            *n -= 1;
-            self.capacity.ready.notify_one();
-        }
-    }
-}
-
-unsafe extern "C" {
-    fn dx_enqueue(queue: *mut c_void, packet: *mut c_void) -> bool;
-    fn dx_release(queue: *mut c_void);
-}
-
+// Keep payloads in Rust so worker teardown can discard them even if Node skips queued callbacks.
 struct Producer {
-    queue: *mut c_void,
-    capacity: Arc<Capacity>,
+    queue: SyncSender<Delivery>,
+    notify: ThreadsafeFunction<(), (), Option<Delivery>>,
 }
-
-// The opaque handle is a Node thread-safe function. Listeners run serially
-// on the current-thread runtime. The JS environment joins it before teardown.
-unsafe impl Send for Producer {}
-unsafe impl Sync for Producer {}
 
 impl Producer {
     fn send(&self, delivery: Delivery) -> bool {
-        let pending = self.capacity.pending.lock().unwrap();
-        let mut pending = self
-            .capacity
-            .ready
-            .wait_while(pending, |n| *n == Some(MAX_PENDING))
-            .unwrap();
-        let Some(count) = pending.as_mut() else {
-            return false;
-        };
-        *count += 1;
-        drop(pending);
-        let packet = Box::into_raw(Box::new(Packet {
-            delivery,
-            capacity: self.capacity.clone(),
-        }));
-        // SAFETY: a successful enqueue transfers this allocation to dx_convert.
-        unsafe {
-            if dx_enqueue(self.queue, packet.cast()) {
-                true
-            } else {
-                drop(Box::from_raw(packet));
-                false
-            }
-        }
+        self.queue.send(delivery).is_ok()
+            && self
+                .notify
+                .call(Ok(()), ThreadsafeFunctionCallMode::NonBlocking)
+                == Status::Ok
     }
 
     fn events(&self, mode: Mode, events: &[FeedEvent]) {
@@ -138,13 +101,6 @@ impl Producer {
     }
 }
 
-impl Drop for Producer {
-    fn drop(&mut self) {
-        // SAFETY: this is the final producer reference.
-        unsafe { dx_release(self.queue) }
-    }
-}
-
 async fn run(options: Options, producer: Arc<Producer>, stop: oneshot::Receiver<()>) {
     let client = DXLinkWebSocketClient::new(Default::default());
     client.add_error_listener(producer.errors());
@@ -169,58 +125,86 @@ async fn run(options: Options, producer: Arc<Producer>, stop: oneshot::Receiver<
 }
 
 struct Session {
-    capacity: Arc<Capacity>,
+    queue: Receiver<Delivery>,
     stop: oneshot::Sender<()>,
     worker: JoinHandle<()>,
 }
 
-// SAFETY: the shim lends a UTF-8 span for this call and transfers one queue reference.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn dx_start(bytes: *const u8, len: usize, queue: *mut c_void) -> *mut Session {
-    let capacity = Arc::new(Capacity {
-        pending: Mutex::new(Some(0)),
-        ready: Condvar::new(),
-    });
-    let producer = Arc::new(Producer {
-        queue,
-        capacity: capacity.clone(),
-    });
-    let json = unsafe { std::slice::from_raw_parts(bytes, len) };
-    let Ok(options) = serde_json::from_slice(json) else {
-        return std::ptr::null_mut();
-    };
-    let (stop, cancel) = oneshot::channel();
-    let worker = thread::Builder::new().spawn(move || {
-        match tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-        {
-            Ok(rt) => rt.block_on(run(options, producer, cancel)),
-            Err(e) => {
-                producer.send(Delivery::Error(e.to_string()));
-            }
-        }
-    });
-    let Ok(worker) = worker else {
-        return std::ptr::null_mut();
-    };
-    Box::into_raw(Box::new(Session {
-        capacity,
-        stop,
-        worker,
-    }))
+impl Session {
+    fn close(self) {
+        // Disconnect first so a producer blocked on a full queue can exit before join.
+        drop(self.queue);
+        let _ = self.stop.send(());
+        let _ = self.worker.join();
+    }
 }
 
-// SAFETY: called once, either by close() or by the environment cleanup hook.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn dx_stop(session: *mut Session) {
-    let Session {
-        capacity,
+// Either JS finalizer can run first. Only one takes the session.
+struct Handle(Rc<RefCell<Option<Session>>>);
+
+impl Handle {
+    fn close(&self) {
+        if let Some(session) = self.0.take() {
+            session.close();
+        }
+    }
+
+    fn next(&self) -> Result<Option<Delivery>> {
+        let session = self.0.borrow();
+        let Some(session) = session.as_ref() else {
+            return Ok(None);
+        };
+        session
+            .queue
+            .try_recv()
+            .map(Some)
+            .map_err(|error| Error::from_reason(error.to_string()))
+    }
+}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+#[napi]
+pub fn open<'env>(
+    env: &'env Env,
+    json: String,
+    callback: Function<'_, (), ()>,
+) -> Result<Function<'env, (), ()>> {
+    let options: Options =
+        serde_json::from_str(&json).map_err(|_| Error::from_reason("Invalid feed options"))?;
+    let handle = Handle(Rc::new(RefCell::new(None)));
+    let listener = Handle(handle.0.clone());
+    let notify = callback
+        .build_threadsafe_function::<()>()
+        .callee_handled::<true>()
+        .build_callback(move |_| listener.next())?;
+    let (tx, queue) = mpsc::sync_channel(MAX_PENDING);
+    let producer = Arc::new(Producer { queue: tx, notify });
+    let (stop, cancel) = oneshot::channel();
+    let worker = thread::Builder::new()
+        .spawn(move || {
+            match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(rt) => rt.block_on(run(options, producer, cancel)),
+                Err(e) => {
+                    producer.send(Delivery::Error(e.to_string()));
+                }
+            }
+        })
+        .map_err(|e| Error::from_reason(e.to_string()))?;
+    handle.0.replace(Some(Session {
+        queue,
         stop,
         worker,
-    } = *unsafe { Box::from_raw(session) };
-    *capacity.pending.lock().unwrap() = None;
-    capacity.ready.notify_all();
-    let _ = stop.send(());
-    let _ = worker.join();
+    }));
+    env.create_function_from_closure("close", move |_| {
+        handle.close();
+        Ok(())
+    })
 }

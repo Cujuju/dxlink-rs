@@ -74,9 +74,22 @@ for (const mode of ['single', 'batch', 'packed', 'shared']) {
   })
 }
 
+test('shared groups without numeric fields have an empty view', async t => {
+  const options = await serve(t, send => send({ data: ['Trade', ['Trade', 'A', 'NaN']] }))
+  const group = await new Promise((resolve, reject) => {
+    const feed = openFeed({ ...options, mode: 'shared' }, resolve, reject)
+    t.after(() => feed.close())
+  })
+  assert.deepEqual(group.fields, [])
+  assert.deepEqual(group.values, new Float64Array())
+  assert.deepEqual(group.columns.price, ['NaN'])
+})
+
+// Exceed queue capacity while JS is still in the first callback.
+const burst = ['Trade', Array.from({ length: 4096 }, () => ['Trade', 'A', 1]).flat()]
+
 test('close cancels a burst from inside a callback', async t => {
-  const burst = Array.from({ length: 4096 }, () => ['Trade', 'A', 1]).flat()
-  const options = await serve(t, send => send({ data: ['Trade', burst] }))
+  const options = await serve(t, send => send({ data: burst }))
   let calls = 0
   await new Promise((resolve, reject) => {
     const feed = openFeed({ ...options, mode: 'single' }, () => {
@@ -96,15 +109,19 @@ test('channel errors reach the error callback', async t => {
     const feed = openFeed(options, reject, resolve)
     t.after(() => feed.close())
   })
+  assert.ok(error instanceof Error)
   assert.match(error.message, /BAD_ACTION.*slow down/)
 })
 
-test('terminating a worker with an active feed cleans up its native thread', async t => {
-  const options = await serve(t, send => send({ data }))
+test('a worker can terminate with a blocked callback and pending deliveries', async t => {
+  const options = await serve(t, send => send({ data: burst }))
   const worker = new Worker(`
     const { workerData, parentPort } = require('node:worker_threads')
-    global.feed = require(workerData.entry).openFeed(workerData.options,
-      () => parentPort.postMessage('received'), error => { throw error })
+    const signal = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))
+    global.feed = require(workerData.entry).openFeed({ ...workerData.options, mode: 'single' }, () => {
+      parentPort.postMessage('received')
+      Atomics.wait(signal, 0, 0)
+    }, error => { throw error })
   `, { eval: true, workerData: { options, entry: fileURLToPath(new URL('./index.js', import.meta.url)) } })
   t.after(() => worker.terminate())
   await once(worker, 'message')

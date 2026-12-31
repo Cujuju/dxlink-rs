@@ -1,8 +1,12 @@
 //! Create JS values only on the Node thread.
-use super::{Delivery, FeedEvent, Packet};
+use super::{Delivery, FeedEvent};
+use napi::{
+    Env, Error, JsValue, Result,
+    bindgen_prelude::{Float64ArraySlice, Null, Object, ToNapiValue, Unknown},
+    check_status, sys,
+};
 use serde_json::Value;
-use std::ffi::c_void;
-use std::ptr::{self, NonNull};
+use std::ptr;
 
 pub(super) fn same_layout(a: &FeedEvent, b: &FeedEvent) -> bool {
     a.event_type() == b.event_type() && a.iter().map(|(k, _)| k).eq(b.iter().map(|(k, _)| k))
@@ -57,133 +61,131 @@ impl Packed {
     }
 }
 
-type Raw = *mut c_void;
-type Js = NonNull<c_void>;
-struct Env(Raw);
-
-unsafe extern "C" {
-    fn dx_string(env: Raw, bytes: *const u8, len: usize) -> Raw;
-    fn dx_key(env: Raw, bytes: *const u8, len: usize) -> Raw;
-    fn dx_number(env: Raw, n: f64) -> Raw;
-    fn dx_scalar(env: Raw, value: i32) -> Raw;
-    fn dx_object(env: Raw) -> Raw;
-    fn dx_array(env: Raw, len: usize) -> Raw;
-    fn dx_define(env: Raw, obj: Js, key: Js, value: Js) -> bool;
-    fn dx_index(env: Raw, obj: Js, index: u32, value: Js) -> bool;
-    fn dx_floats(env: Raw, data: *mut f64, len: usize, owner: Raw) -> Raw;
-}
-
-impl Env {
-    // SAFETY: the shim consumes all borrowed strings synchronously. All handles
-    // come from this callback's scope. A null result propagates conversion failure.
-    fn string(&self, s: &str) -> Option<Js> {
-        Js::new(unsafe { dx_string(self.0, s.as_ptr(), s.len()) })
-    }
-
-    fn number(&self, n: f64) -> Option<Js> {
-        Js::new(unsafe { dx_number(self.0, n) })
-    }
-
-    fn object(&self) -> Option<Js> {
-        Js::new(unsafe { dx_object(self.0) })
-    }
-
-    fn set(&self, obj: Js, key: &str, value: Js) -> Option<()> {
-        let key = Js::new(unsafe { dx_key(self.0, key.as_ptr(), key.len()) })?;
-        unsafe { dx_define(self.0, obj, key, value) }.then_some(())
-    }
-
-    fn array<T>(&self, items: &[T], convert: impl Fn(&T) -> Option<Js>) -> Option<Js> {
-        let array = Js::new(unsafe { dx_array(self.0, items.len()) })?;
-        for (index, item) in items.iter().enumerate() {
-            let index = u32::try_from(index).ok()?;
-            unsafe { dx_index(self.0, array, index, convert(item)?) }.then_some(())?;
-        }
-        Some(array)
-    }
-
-    fn value(&self, v: &Value) -> Option<Js> {
-        match v {
-            Value::Number(n) => self.number(n.as_f64()?),
-            Value::String(s) => self.string(s),
-            Value::Bool(b) => Js::new(unsafe { dx_scalar(self.0, i32::from(*b)) }),
-            Value::Null => Js::new(unsafe { dx_scalar(self.0, -1) }),
-            Value::Array(items) => self.array(items, |v| self.value(v)),
-            Value::Object(map) => {
-                let obj = self.object()?;
-                for (key, v) in map {
-                    self.set(obj, key, self.value(v)?)?;
-                }
-                Some(obj)
-            }
-        }
-    }
-
-    fn event(&self, event: &FeedEvent) -> Option<Js> {
-        let obj = self.object()?;
-        if event.get_str("eventType").is_none() {
-            self.set(obj, "eventType", self.string(event.event_type())?)?;
-        }
-        for (key, value) in event.iter() {
-            if key != "eventType" || value.is_string() {
-                self.set(obj, key, self.value(value)?)?;
-            }
-        }
-        Some(obj)
-    }
-
-    fn packed(&self, group: &mut Packed, shared: bool) -> Option<Js> {
-        let obj = self.object()?;
-        self.set(obj, "eventType", self.string(&group.kind)?)?;
-        self.set(obj, "length", self.number(group.len as f64)?)?;
-        self.set(
-            obj,
-            "fields",
-            self.array(&group.fields, |s| self.string(s))?,
-        )?;
-        let columns = self.object()?;
-        for (key, items) in &group.columns {
-            self.set(columns, key, self.array(items, |v| self.value(v))?)?;
-        }
-        self.set(obj, "columns", columns)?;
-        let data = group.values.as_mut_ptr();
-        let len = group.values.len();
-        // No Rust references survive transfer. Empty arrays have no backing to share.
-        let owner = if shared && len != 0 {
-            Box::into_raw(Box::new(std::mem::take(&mut group.values))).cast()
-        } else {
-            ptr::null_mut()
+// Define own properties for all wire names, including "__proto__" and embedded NULs.
+fn define(env: &Env, obj: &Object, key: &str, value: Unknown) -> Result<()> {
+    use sys::PropertyAttributes as attr;
+    let mut name = ptr::null_mut();
+    // SAFETY: the key is copied synchronously. All handles belong to this Node callback.
+    unsafe {
+        check_status!(sys::node_api_create_property_key_utf8(
+            env.raw(),
+            key.as_ptr().cast(),
+            key.len() as isize,
+            &mut name
+        ))?;
+        let descriptor = sys::napi_property_descriptor {
+            name,
+            utf8name: ptr::null(),
+            method: None,
+            getter: None,
+            setter: None,
+            value: value.raw(),
+            attributes: attr::writable | attr::enumerable | attr::configurable,
+            data: ptr::null_mut(),
         };
-        let values = Js::new(unsafe { dx_floats(self.0, data, len, owner) })?;
-        self.set(obj, "values", values)?;
-        Some(obj)
+        check_status!(sys::napi_define_properties(
+            env.raw(),
+            obj.raw(),
+            1,
+            &descriptor
+        ))
     }
 }
 
-// SAFETY: the shim releases a transferred vector once, on failure or finalization.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn dx_free_values(owner: Raw) {
-    drop(unsafe { Box::from_raw(owner.cast::<Vec<f64>>()) });
+fn array<'e, T>(
+    env: &'e Env,
+    items: &[T],
+    convert: impl Fn(&T) -> Result<Unknown<'e>>,
+) -> Result<Unknown<'e>> {
+    let len = u32::try_from(items.len()).map_err(|_| Error::from_reason("Array too large"))?;
+    let mut array = env.create_array(len)?;
+    for (index, item) in items.iter().enumerate() {
+        array.set(index as u32, convert(item)?)?;
+    }
+    Ok(array.to_unknown())
 }
 
-// SAFETY: Node returns every accepted packet once, including during environment teardown.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn dx_convert(env: Raw, data: *mut Packet, error: *mut bool) -> Raw {
-    let mut packet = unsafe { Box::from_raw(data) };
-    if env.is_null() || packet.capacity.pending.lock().unwrap().is_none() {
-        return ptr::null_mut();
-    }
-    let env = Env(env);
-    let value = match &mut packet.delivery {
-        Delivery::Error(message) => {
-            unsafe {
-                *error = true;
+fn field<'e>(env: &'e Env, value: &Value) -> Result<Unknown<'e>> {
+    match value {
+        Value::Number(n) => n
+            .as_f64()
+            .ok_or_else(|| Error::from_reason("Invalid number"))?
+            .into_unknown(env),
+        Value::String(s) => s.as_str().into_unknown(env),
+        Value::Bool(b) => b.into_unknown(env),
+        Value::Null => Null.into_unknown(env),
+        Value::Array(items) => array(env, items, |v| field(env, v)),
+        Value::Object(map) => {
+            let obj = Object::new(env)?;
+            for (key, v) in map {
+                define(env, &obj, key, field(env, v)?)?;
             }
-            env.string(message)
+            Ok(obj.to_unknown())
         }
-        Delivery::Single(event) => env.event(event),
-        Delivery::Batch(events) => env.array(events, |e| env.event(e)),
-        Delivery::Packed(group, shared) => env.packed(group, *shared),
-    };
-    value.map_or(ptr::null_mut(), Js::as_ptr)
+    }
+}
+
+fn event<'e>(env: &'e Env, event: &FeedEvent) -> Result<Unknown<'e>> {
+    let obj = Object::new(env)?;
+    if event.get_str("eventType").is_none() {
+        define(
+            env,
+            &obj,
+            "eventType",
+            event.event_type().into_unknown(env)?,
+        )?;
+    }
+    for (key, value) in event.iter() {
+        if key != "eventType" || value.is_string() {
+            define(env, &obj, key, field(env, value)?)?;
+        }
+    }
+    Ok(obj.to_unknown())
+}
+
+impl Packed {
+    fn into_js(self, env: &Env, shared: bool) -> Result<Unknown<'_>> {
+        let mut obj = Object::new(env)?;
+        obj.set("eventType", self.kind)?;
+        obj.set("length", self.len as f64)?;
+        obj.set("fields", self.fields)?;
+        let columns = Object::new(env)?;
+        for (key, items) in self.columns {
+            define(
+                env,
+                &columns,
+                &key,
+                array(env, &items, |item| field(env, item))?,
+            )?;
+        }
+        obj.set("columns", columns)?;
+        let values = if shared && !self.values.is_empty() {
+            let original = self.values.as_ptr();
+            let view = Float64ArraySlice::from_data(env, self.values)?;
+            // napi-rs falls back to a copy on runtimes that forbid external buffers.
+            if view.as_ptr() != original {
+                return Err(Error::from_reason(
+                    "External buffers unavailable. Use packed mode.",
+                ));
+            }
+            view
+        } else {
+            Float64ArraySlice::copy_from(env, self.values)?
+        };
+        obj.set("values", values)?;
+        Ok(obj.to_unknown())
+    }
+}
+
+impl ToNapiValue for Delivery {
+    unsafe fn to_napi_value(raw: sys::napi_env, delivery: Self) -> Result<sys::napi_value> {
+        let env = Env::from_raw(raw);
+        let value = match delivery {
+            Delivery::Single(row) => event(&env, &row)?,
+            Delivery::Batch(rows) => array(&env, &rows, |row| event(&env, row))?,
+            Delivery::Packed(group, shared) => group.into_js(&env, shared)?,
+            Delivery::Error(message) => return Err(Error::from_reason(message)),
+        };
+        Ok(value.raw())
+    }
 }
