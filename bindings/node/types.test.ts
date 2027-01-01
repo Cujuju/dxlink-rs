@@ -1,4 +1,4 @@
-import { openFeed, type FeedOptions } from './index.js'
+import { openSession, openFeed, type FeedOptions } from './index.js'
 
 const options: FeedOptions = {
   url: 'ws://localhost',
@@ -14,3 +14,12 @@ openFeed({ ...options, mode: 'packed' }, group => group.fields.indexOf('bidPrice
 openFeed({ ...options, mode: 'single' }, row => row.map(() => {}), fail)
 // @ts-expect-error The delivery mode must be recognized.
 openFeed({ ...options, mode: 'other' }, () => {}, fail)
+
+const session = openSession({ url: options.url, token: '', keepalive: 30 }, (...args) => {
+  if (args.length === 2) args[1].map(row => row.eventType)
+  else args[0].toUpperCase()
+}, fail)
+session.command({ id: 0, contract: 'AUTO' })
+session.command({ id: 0, add: options.subscriptions })
+session.command({ id: 0, close: true })
+session.close()

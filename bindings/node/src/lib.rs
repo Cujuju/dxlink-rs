@@ -1,4 +1,5 @@
 //! Node owns the session. Only its dedicated Tokio thread calls the queue producer.
+mod session;
 mod values;
 
 use napi::{
@@ -46,7 +47,8 @@ struct Options {
 enum Delivery {
     Error(String),
     Row(FeedEvent),
-    Batch(Vec<Packed>),
+    Signal(String),
+    Batch(Option<u32>, Vec<Packed>),
     Group(Packed, bool),
 }
 
@@ -73,7 +75,7 @@ impl Producer {
         if matches!(mode, Mode::Batch) {
             self.send(match events {
                 [row] => Delivery::Row(row.clone()),
-                _ => Delivery::Batch(groups.map(Packed::new).collect()),
+                _ => Delivery::Batch(None, groups.map(Packed::new).collect()),
             });
             return;
         }
@@ -171,6 +173,45 @@ pub fn open<'env>(
 ) -> Result<Function<'env, (), ()>> {
     let options: Options =
         serde_json::from_str(&json).map_err(|_| Error::from_reason("Invalid feed options"))?;
+    let handle = start(callback, move |producer, cancel| {
+        run(options, producer, cancel)
+    })?;
+    env.create_function_from_closure("close", move |_| {
+        handle.close();
+        Ok(())
+    })
+}
+
+#[napi]
+pub fn open_session<'env>(
+    env: &'env Env,
+    json: String,
+    callback: Function<'_, (), ()>,
+) -> Result<Function<'env, String, ()>> {
+    let options =
+        serde_json::from_str(&json).map_err(|_| Error::from_reason("Invalid session options"))?;
+    let (send, commands) = tokio::sync::mpsc::channel(MAX_PENDING);
+    let handle = start(callback, move |producer, cancel| {
+        session::run(options, producer, cancel, commands)
+    })?;
+    env.create_function_from_closure("command", move |ctx| {
+        let json = ctx.get::<String>(0)?;
+        if json.is_empty() {
+            handle.close();
+        } else {
+            let cmd = serde_json::from_str(&json)
+                .map_err(|_| Error::from_reason("Invalid feed command"))?;
+            send.try_send(cmd)
+                .map_err(|e| Error::from_reason(e.to_string()))?;
+        }
+        Ok(())
+    })
+}
+
+fn start<F: Future<Output = ()>>(
+    callback: Function<'_, (), ()>,
+    task: impl FnOnce(Arc<Producer>, oneshot::Receiver<()>) -> F + Send + 'static,
+) -> Result<Handle> {
     let handle = Handle(Rc::new(RefCell::new(None)));
     let listener = Handle(handle.0.clone());
     let notify = callback
@@ -186,7 +227,7 @@ pub fn open<'env>(
                 .enable_all()
                 .build()
             {
-                Ok(rt) => rt.block_on(run(options, producer, cancel)),
+                Ok(rt) => rt.block_on(task(producer, cancel)),
                 Err(e) => {
                     producer.send(Delivery::Error(e.to_string()));
                 }
@@ -198,8 +239,5 @@ pub fn open<'env>(
         stop,
         worker,
     }));
-    env.create_function_from_closure("close", move |_| {
-        handle.close();
-        Ok(())
-    })
+    Ok(handle)
 }

@@ -1,6 +1,6 @@
 'use strict'
 
-const { open } = require('./target/dxlink.node')
+const { open, openSession: startSession } = require('./target/dxlink.node')
 
 // Native group header is [eventType, length, names, values]. Each following
 // slot holds a constant string, joined strings, an array or a hole for numbers.
@@ -100,6 +100,36 @@ exports.openFeed = function openFeed(options, onData, onError) {
     close() {
       closed = true
       close()
+    },
+  }
+}
+
+exports.openSession = function openSession(options, receive, fail) {
+  if (typeof receive !== 'function' || typeof fail !== 'function') {
+    throw new TypeError('Expected data and error callbacks')
+  }
+  const { url, token, keepalive } = options
+  if (typeof url !== 'string' || !['ws:', 'wss:'].includes(new URL(url).protocol) ||
+      typeof token !== 'string' || !Number.isFinite(keepalive) || keepalive <= 0) {
+    throw new TypeError('Expected a WebSocket URL, token and positive keepalive in seconds')
+  }
+  let closed = false
+  const send = startSession(JSON.stringify({ url, token, keepalive }), (error, data) => {
+    if (closed) return
+    if (error) return fail(error)
+    if (typeof data === 'string') return receive(data)
+    const rows = []
+    for (let i = 1; i < data.length; i++) append(rows, data[i])
+    receive(data[0], rows)
+  })
+  return {
+    command(change) {
+      if (closed) throw Error('Session closed')
+      send(JSON.stringify(change))
+    },
+    close() {
+      closed = true
+      send('')
     },
   }
 }

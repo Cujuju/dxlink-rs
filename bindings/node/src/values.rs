@@ -246,8 +246,12 @@ impl ToNapiValue for Delivery {
         match delivery {
             Delivery::Row(row) => Ok(event(&env, &row)?.raw()),
             Delivery::Group(group, shared) => Ok(group.into_js(&env, shared)?.raw()),
-            Delivery::Batch(groups) => {
+            Delivery::Signal(value) => unsafe { String::to_napi_value(raw, value) },
+            Delivery::Batch(id, groups) => {
                 let mut frame = env.create_array(0)?;
+                if let Some(id) = id {
+                    frame.insert(id)?;
+                }
                 for group in groups {
                     frame.insert(group.into_js(&env, false)?)?;
                 }

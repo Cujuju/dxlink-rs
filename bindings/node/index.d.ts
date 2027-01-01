@@ -25,3 +25,16 @@ type Failure = (error: Error) => void
 export function openFeed(options: FeedOptions & { mode?: 'batch' }, onData: (events: FeedEvent[]) => void, onError: Failure): Feed
 export function openFeed(options: FeedOptions & { mode: 'single' }, onData: (event: FeedEvent) => void, onError: Failure): Feed
 export function openFeed(options: FeedOptions & { mode: 'packed' | 'shared' }, onData: (group: PackedGroup) => void, onError: Failure): Feed
+
+export type SessionCommand =
+  | { id: number, contract: NonNullable<FeedOptions['contract']>, fields?: FeedOptions['fields'] }
+  | { id: number, add?: FeedOptions['subscriptions'], remove?: FeedOptions['subscriptions'] }
+  | { id: number, close: true }
+export interface Session extends Feed {
+  command(change: SessionCommand): void
+}
+export function openSession(
+  options: { url: string, token: string, keepalive: number },
+  receive: (...args: [signal: string] | [id: number, events: FeedEvent[]]) => void,
+  fail: Failure,
+): Session
