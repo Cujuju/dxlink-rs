@@ -1,6 +1,6 @@
 # Node feed binding
 
-Experimental CommonJS add-on with TypeScript declarations. Build from source with Node 24 or newer (Node-API 10) and stable Rust. The build script targets macOS and Linux. The `napi`, `napi-derive` and `napi-build` crates are confined to the add-on.
+Experimental CommonJS add-on with TypeScript declarations. Build from source with Node 24 or newer (Node-API 10) and stable Rust. The build script targets Windows, macOS and Linux. The `napi`, `napi-derive` and `napi-build` crates are confined to the add-on.
 
 From this directory run `node build.mjs`. The isolated Cargo workspace uses the library in this checkout. There are no npm runtime dependencies.
 
@@ -20,7 +20,15 @@ const feed = openFeed({
 feed.close()
 ```
 
-Each handle starts one connection with a fixed subscription list. Contracts are AUTO (default), HISTORY, TICKER and STREAM. The Rust client handles reconnects. Errors arrive through the error callback. Always call `close()`, including after terminal errors. It cancels pending delivery and joins the feed thread. Pending native operations such as DNS may delay close.
+Each `openFeed` handle starts one connection with a fixed subscription list. Contracts are AUTO (default), HISTORY, TICKER and STREAM. The Rust client handles reconnects. Errors arrive through the error callback. Always call `close()`, including after terminal errors. It cancels pending delivery and joins the feed thread. Pending native operations such as DNS may delay close.
+
+For multiple channels on one socket, use `openSession({ url, token, keepalive }, receive, fail)`. Keepalive is in seconds. The caller owns reconnection and subscription replay. Call `session.close()` on shutdown or terminal failure.
+
+- `receive(signal)` reports `authorized`, `unauthorized`, `closed` or a JSON FEED_CONFIG string with the caller's channel ID. The initial unauthorized challenge can precede authorization.
+- `receive(id, rows)` delivers a batch for that channel. IDs are unsigned 32-bit integers.
+- After authorization, call `session.command({ id, contract: 'AUTO', fields })` to open or replace a channel. Fields are optional. Send `{ id, add, remove }` to change subscriptions. Removals run first. Send `{ id, close: true }` to close just that channel.
+- Commands are ordered. Invalid input or a full command queue throws synchronously. Asynchronous errors go to `fail`.
+
 
 | Mode | One callback delivers |
 | --- | --- |

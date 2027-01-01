@@ -4,7 +4,7 @@ import { once } from 'node:events'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { Worker } from 'node:worker_threads'
-import { openFeed } from './index.js'
+import { openSession, openFeed } from './index.js'
 import { handshake, parity, subscriptions } from './bench/fixture.mjs'
 
 const { WebSocketServer } = parity('ws')
@@ -175,4 +175,60 @@ test('invalid options fail synchronously', () => {
   const fail = () => assert.fail()
   assert.throws(() => openFeed({ url: 'ws://localhost', subscriptions, mode: 'unknown' }, fail, fail))
   assert.throws(() => openFeed({ url: 'ws://localhost', subscriptions: [] }, fail, fail))
+})
+
+test('session routes channels and incremental subscriptions without rounding prices', async t => {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
+  t.after(() => {
+    for (const socket of server.clients) socket.terminate()
+    server.close()
+  })
+  await once(server, 'listening')
+  const url = 'ws://127.0.0.1:' + server.address().port
+  const price = 127.91999999999999
+  const changes = []
+  const configs = new Set()
+  const seen = new Map()
+  server.once('connection', socket => {
+    handshake(socket, ({ channel, add, remove }) => {
+      for (const { symbol } of remove ?? []) changes.push('-' + symbol)
+      for (const { symbol } of add ?? []) {
+        changes.push('+' + symbol)
+        socket.send(JSON.stringify({ type: 'FEED_DATA', channel, data: ['Quote', [symbol, price]] }))
+      }
+    }, { Quote: ['eventSymbol', 'bidPrice'] })
+  })
+  const quote = symbol => ({ type: 'Quote', symbol })
+  await new Promise((resolve, reject) => {
+    const session = openSession({ url, token: '', keepalive: 30 }, (id, rows) => {
+      if (id === 'authorized') {
+        session.command({ id: 0, contract: 'AUTO' })
+        session.command({ id: 7, contract: 'HISTORY' })
+        session.command({ id: 0, add: [quote('A')] })
+        session.command({ id: 7, add: [quote('B')] })
+      } else if (typeof id === 'string') {
+        if (id.startsWith('{')) configs.add(JSON.parse(id).channel)
+      } else {
+        for (const row of rows) seen.set(row.eventSymbol, [id, row.bidPrice])
+        if (seen.size === 2) {
+          session.command({ id: 7, close: true })
+          session.command({ id: 0, remove: [quote('A')], add: [quote('C')] })
+        }
+        if (seen.has('C')) resolve()
+      }
+    }, reject)
+    t.after(() => session.close())
+  })
+  assert.deepEqual(configs, new Set([0, 7]))
+  assert.deepEqual(Object.fromEntries(seen), { A: [0, price], B: [7, price], C: [0, price] })
+  assert.ok(changes.includes('-A'))
+})
+
+test('session rejects invalid intervals and commands after shutdown', () => {
+  const options = { url: 'ws://127.0.0.1', token: '', keepalive: 0 }
+  assert.throws(() => openSession(options, assert.fail, assert.fail), /keepalive/)
+  const session = openSession({ ...options, keepalive: 30 }, assert.fail, assert.fail)
+  session.close()
+  session.close()
+  assert.throws(() => session.command({ id: 0, contract: 'AUTO' }), /closed/)
 })
