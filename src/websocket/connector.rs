@@ -33,4 +33,9 @@ pub trait WebSocketConnector: Send + Sync {
 
     /// Replaces the message listener.
     fn set_message_listener(&self, listener: MessageListener);
+
+    /// Returns `true` while inbound reads are intentionally paused for local backpressure.
+    fn is_inbound_paused(&self) -> bool {
+        false
+    }
 }

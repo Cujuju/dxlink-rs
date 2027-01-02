@@ -34,7 +34,16 @@ function packed(group) {
   for (let i = 0; i < names.length; i++) {
     const column = readColumn(group, i)
     if (column === undefined) fields.push(names[i])
-    else assign(columns, names[i], typeof column === 'string' ? new Array(length).fill(column) : column)
+    else if (typeof column === 'string') assign(columns, names[i], new Array(length).fill(column))
+    else if (Array.isArray(column)) assign(columns, names[i], column)
+    else {
+      const f = column.f
+      const arr = new Array(length)
+      for (let j = 0; j < length; j++) arr[j] = f[j]
+      const { i: idx, o: ov } = column
+      for (let k = 0; k < idx.length; k++) arr[idx[k]] = ov[k]
+      assign(columns, names[i], arr)
+    }
   }
   return { eventType, length, fields, values, columns }
 }
@@ -43,27 +52,41 @@ function append(rows, group) {
   const [kind, length, , values] = group
   const names = namesOf(group)
   const start = rows.length
-  const stride = values.length / length
+  const stride = length ? values.length / length : 0
   const hasType = names.includes('eventType')
-  for (let j = 0; j < length; j++) rows.push(hasType ? {} : { eventType: kind })
+  rows.length = start + length
+  for (let j = 0; j < length; j++) rows[start + j] = hasType ? {} : { eventType: kind }
   let offset = 0
   for (let i = 0; i < names.length; i++) {
     const key = names[i]
     const column = readColumn(group, i)
-    if (key in Object.prototype || (key === 'eventType' && typeof column !== 'string')) {
+    const isSparse = column !== undefined && typeof column === 'object' && !Array.isArray(column) && !ArrayBuffer.isView(column)
+    const data = isSparse ? column.f : column
+    if (key in Object.prototype || (key === 'eventType' && typeof data !== 'string')) {
       for (let j = 0; j < length; j++) {
-        const v = column === undefined ? values[j * stride + offset] :
-          typeof column === 'string' ? column : column[j]
+        const v = data === undefined ? values[j * stride + offset] :
+          typeof data === 'string' ? data : data[j]
         assign(rows[start + j], key, key === 'eventType' && typeof v !== 'string' ? kind : v)
       }
-    } else if (column === undefined) {
+      if (isSparse) {
+        const { i: idx, o: ov } = column
+        for (let k = 0; k < idx.length; k++) {
+          const v = ov[k]
+          assign(rows[start + idx[k]], key, key === 'eventType' && typeof v !== 'string' ? kind : v)
+        }
+      }
+    } else if (data === undefined) {
       for (let j = 0; j < length; j++) rows[start + j][key] = values[j * stride + offset]
-    } else if (typeof column === 'string') {
-      for (let j = 0; j < length; j++) rows[start + j][key] = column
+    } else if (typeof data === 'string') {
+      for (let j = 0; j < length; j++) rows[start + j][key] = data
     } else {
-      for (let j = 0; j < length; j++) rows[start + j][key] = column[j]
+      for (let j = 0; j < length; j++) rows[start + j][key] = data[j]
+      if (isSparse) {
+        const { i: idx, o: ov } = column
+        for (let k = 0; k < idx.length; k++) rows[start + idx[k]][key] = ov[k]
+      }
     }
-    if (column === undefined) offset++
+    if (data === undefined) offset++
   }
 }
 
@@ -71,16 +94,19 @@ exports.openFeed = function openFeed(options, onData, onError) {
   if (typeof onData !== 'function' || typeof onError !== 'function') {
     throw new TypeError('Expected data and error callbacks')
   }
-  const { url, mode = 'batch', contract = 'AUTO', subscriptions, fields, token } = options
+  const { url, mode = 'batch', contract = 'AUTO', subscriptions, fields, token, maxPending } = options
   if (typeof url !== 'string' || !['ws:', 'wss:'].includes(new URL(url).protocol) ||
       !Array.isArray(subscriptions) || !subscriptions.length) {
     throw new TypeError('Expected a WebSocket URL and nonempty subscriptions')
+  }
+  if (maxPending !== undefined && (!Number.isInteger(maxPending) || maxPending < 1)) {
+    throw new TypeError('Expected maxPending to be a positive integer')
   }
   if (mode === 'shared' && process.versions.electron) {
     throw new Error('External buffers are unsupported in Electron. Use packed mode.')
   }
   let closed = false
-  const close = open(JSON.stringify({ url, mode, contract, subscriptions, fields, token }), (error, data) => {
+  const close = open(JSON.stringify({ url, mode, contract, subscriptions, fields, token, maxPending }), (error, data) => {
     if (closed) return
     if (error) return onError(error)
     if (mode === 'packed' || mode === 'shared') return onData(packed(data))
@@ -108,13 +134,16 @@ exports.openSession = function openSession(options, receive, fail) {
   if (typeof receive !== 'function' || typeof fail !== 'function') {
     throw new TypeError('Expected data and error callbacks')
   }
-  const { url, token, keepalive } = options
+  const { url, token, keepalive, maxPending } = options
   if (typeof url !== 'string' || !['ws:', 'wss:'].includes(new URL(url).protocol) ||
       typeof token !== 'string' || !Number.isFinite(keepalive) || keepalive <= 0) {
     throw new TypeError('Expected a WebSocket URL, token and positive keepalive in seconds')
   }
+  if (maxPending !== undefined && (!Number.isInteger(maxPending) || maxPending < 1)) {
+    throw new TypeError('Expected maxPending to be a positive integer')
+  }
   let closed = false
-  const send = startSession(JSON.stringify({ url, token, keepalive }), (error, data) => {
+  const send = startSession(JSON.stringify({ url, token, keepalive, maxPending }), (error, data) => {
     if (closed) return
     if (error) return fail(error)
     if (typeof data === 'string') return receive(data)

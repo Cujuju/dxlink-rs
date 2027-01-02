@@ -74,6 +74,36 @@ pub(super) async fn run_attempt(
             return;
         }
 
+        // Pause inbound socket reads when downstream backpressure is active, while
+        // continuing to flush outbound frames (e.g. KEEPALIVE) and handle shutdown.
+        if let Some(permits) = inner.inbound_permits.as_ref()
+            && permits.available_permits() == 0
+        {
+            tokio::select! {
+                biased;
+                _ = &mut stop_rx => {
+                    shutdown_and_flush(&mut ws_stream, &mut rx).await;
+                    return;
+                }
+                outbound = rx.recv() => {
+                    let Some(text) = outbound else {
+                        shutdown_and_flush(&mut ws_stream, &mut rx).await;
+                        return;
+                    };
+                    if !write_outbound(&inner, generation, &mut ws_stream, text, &mut rx, &mut stop_rx).await {
+                        return;
+                    }
+                    continue;
+                }
+                permit = permits.acquire() => {
+                    if permit.is_err() {
+                        shutdown_and_flush(&mut ws_stream, &mut rx).await;
+                        return;
+                    }
+                }
+            }
+        }
+
         tokio::select! {
             _ = &mut stop_rx => {
                 shutdown_and_flush(&mut ws_stream, &mut rx).await;

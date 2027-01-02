@@ -9,7 +9,7 @@ use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Semaphore, mpsc, oneshot};
 
 use super::{CloseListener, MessageListener, OpenListener, WebSocketConnector, WireMessage};
 use crate::core::loggable_url;
@@ -91,6 +91,7 @@ pub(crate) struct ConnectorState {
 pub(crate) struct ConnectorInner {
     pub(crate) url: String,
     pub(crate) options: ConnectorOptions,
+    pub(crate) inbound_permits: Option<Arc<Semaphore>>,
     pub(crate) state: Mutex<ConnectorState>,
 }
 
@@ -206,9 +207,19 @@ impl DefaultWebSocketConnector {
             inner: Arc::new(ConnectorInner {
                 url: url.into(),
                 options,
+                inbound_permits: None,
                 state: Mutex::new(ConnectorState::default()),
             }),
         }
+    }
+
+    /// Pauses inbound socket reads when `permits` has zero available permits, while
+    /// continuing to flush outbound frames and handle shutdown.
+    pub fn with_inbound_permits(mut self, permits: Arc<Semaphore>) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("connector is not shared before start")
+            .inbound_permits = Some(permits);
+        self
     }
 }
 
@@ -312,5 +323,12 @@ impl WebSocketConnector for DefaultWebSocketConnector {
     fn set_message_listener(&self, listener: MessageListener) {
         let mut state = self.inner.lock_state();
         state.message_listener = Some(Arc::from(listener));
+    }
+
+    fn is_inbound_paused(&self) -> bool {
+        self.inner
+            .inbound_permits
+            .as_ref()
+            .is_some_and(|permits| permits.available_permits() == 0)
     }
 }

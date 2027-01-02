@@ -13,16 +13,17 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::{
     Arc,
-    mpsc::{self, Receiver, SyncSender},
+    mpsc::{self, Receiver, Sender},
 };
 use std::thread::{self, JoinHandle};
 
 use dxlink_rs::{
-    DXLinkClient, DXLinkError, DXLinkFeed, DXLinkWebSocketClient, FeedAcceptConfig, FeedContract,
-    FeedDataFormat, FeedEvent, FeedOptions, FeedSubscription,
+    ClientConfig, DXLinkClient, DXLinkError, DXLinkFeed, DXLinkWebSocketClient, FeedAcceptConfig,
+    FeedContract, FeedDataFormat, FeedEvent, FeedOptions, FeedSubscription,
+    websocket::{ConnectorFactory, DefaultWebSocketConnector, WebSocketConnector},
 };
 use serde::Deserialize;
-use tokio::sync::oneshot;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use values::Packed;
 
 #[derive(Clone, Copy, Deserialize)]
@@ -42,6 +43,8 @@ struct Options {
     subscriptions: Vec<FeedSubscription>,
     fields: Option<BTreeMap<String, Vec<String>>>,
     mode: Mode,
+    #[serde(default, rename = "maxPending")]
+    max_pending: Option<usize>,
 }
 
 enum Delivery {
@@ -52,22 +55,44 @@ enum Delivery {
     Group(Packed, bool),
 }
 
-// Queue one item per batch or contiguous group.
-const MAX_PENDING: usize = 256;
+// Keep in-flight Rust->JS batches small so TCP backpressure engages promptly
+// while still allowing Rust decoding to pipeline ahead of JS consumption.
+const DEFAULT_MAX_PENDING: usize = 4;
+const MAX_COMMAND_QUEUE: usize = 256;
+
+struct Queued {
+    delivery: Delivery,
+    _permit: Option<OwnedSemaphorePermit>,
+}
 
 // Keep payloads in Rust so worker teardown can discard them even if Node skips queued callbacks.
 struct Producer {
-    queue: SyncSender<Delivery>,
+    queue: Sender<Queued>,
+    permits: Arc<Semaphore>,
     notify: ThreadsafeFunction<(), (), Option<Delivery>>,
 }
 
 impl Producer {
     fn send(&self, delivery: Delivery) -> bool {
-        self.queue.send(delivery).is_ok()
+        let permit = self.permits.clone().try_acquire_owned().ok();
+        self.queue
+            .send(Queued {
+                delivery,
+                _permit: permit,
+            })
+            .is_ok()
             && self
                 .notify
                 .call(Ok(()), ThreadsafeFunctionCallMode::NonBlocking)
                 == Status::Ok
+    }
+
+    fn connector_factory(&self) -> ConnectorFactory {
+        let permits = self.permits.clone();
+        Arc::new(move |url: &str| {
+            Arc::new(DefaultWebSocketConnector::new(url).with_inbound_permits(permits.clone()))
+                as Arc<dyn WebSocketConnector>
+        })
     }
 
     fn events(&self, mode: Mode, events: &[FeedEvent]) {
@@ -75,14 +100,15 @@ impl Producer {
         if matches!(mode, Mode::Batch) {
             self.send(match events {
                 [row] => Delivery::Row(row.clone()),
-                _ => Delivery::Batch(None, groups.map(Packed::new).collect()),
+                _ => Delivery::Batch(None, groups.map(|rows| Packed::new(rows, false)).collect()),
             });
             return;
         }
+        let row_major = matches!(mode, Mode::Packed | Mode::Shared);
         for rows in groups {
             let delivery = match (mode, rows) {
                 (Mode::Single, [row]) => Delivery::Row(row.clone()),
-                _ => Delivery::Group(Packed::new(rows), matches!(mode, Mode::Shared)),
+                _ => Delivery::Group(Packed::new(rows, row_major), matches!(mode, Mode::Shared)),
             };
             if !self.send(delivery) {
                 break;
@@ -99,7 +125,10 @@ impl Producer {
 }
 
 async fn run(options: Options, producer: Arc<Producer>, stop: oneshot::Receiver<()>) {
-    let client = DXLinkWebSocketClient::new(Default::default());
+    let client = DXLinkWebSocketClient::new(ClientConfig {
+        connector_factory: producer.connector_factory(),
+        ..Default::default()
+    });
     client.add_error_listener(producer.errors());
     if let Some(token) = options.token {
         client.set_auth_token(&token);
@@ -122,14 +151,16 @@ async fn run(options: Options, producer: Arc<Producer>, stop: oneshot::Receiver<
 }
 
 struct Session {
-    queue: Receiver<Delivery>,
+    queue: Receiver<Queued>,
+    permits: Arc<Semaphore>,
     stop: oneshot::Sender<()>,
     worker: JoinHandle<()>,
 }
 
 impl Session {
     fn close(self) {
-        // Disconnect first so a producer blocked on a full queue can exit before join.
+        // Close permits and drop queue first so paused inbound reads and shutdown exit promptly.
+        self.permits.close();
         drop(self.queue);
         let _ = self.stop.send(());
         let _ = self.worker.join();
@@ -154,7 +185,7 @@ impl Handle {
         session
             .queue
             .try_recv()
-            .map(Some)
+            .map(|queued| Some(queued.delivery))
             .map_err(|error| Error::from_reason(error.to_string()))
     }
 }
@@ -162,6 +193,14 @@ impl Handle {
 impl Drop for Handle {
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+fn validate_max_pending(value: Option<usize>) -> Result<usize> {
+    match value {
+        None => Ok(DEFAULT_MAX_PENDING),
+        Some(n) if n >= 1 => Ok(n),
+        Some(_) => Err(Error::from_reason("Invalid maxPending")),
     }
 }
 
@@ -173,7 +212,8 @@ pub fn open<'env>(
 ) -> Result<Function<'env, (), ()>> {
     let options: Options =
         serde_json::from_str(&json).map_err(|_| Error::from_reason("Invalid feed options"))?;
-    let handle = start(callback, move |producer, cancel| {
+    let max_pending = validate_max_pending(options.max_pending)?;
+    let handle = start(callback, max_pending, move |producer, cancel| {
         run(options, producer, cancel)
     })?;
     env.create_function_from_closure("close", move |_| {
@@ -188,10 +228,11 @@ pub fn open_session<'env>(
     json: String,
     callback: Function<'_, (), ()>,
 ) -> Result<Function<'env, String, ()>> {
-    let options =
+    let options: session::Options =
         serde_json::from_str(&json).map_err(|_| Error::from_reason("Invalid session options"))?;
-    let (send, commands) = tokio::sync::mpsc::channel(MAX_PENDING);
-    let handle = start(callback, move |producer, cancel| {
+    let max_pending = validate_max_pending(options.max_pending)?;
+    let (send, commands) = tokio::sync::mpsc::channel(MAX_COMMAND_QUEUE);
+    let handle = start(callback, max_pending, move |producer, cancel| {
         session::run(options, producer, cancel, commands)
     })?;
     env.create_function_from_closure("command", move |ctx| {
@@ -210,6 +251,7 @@ pub fn open_session<'env>(
 
 fn start<F: Future<Output = ()>>(
     callback: Function<'_, (), ()>,
+    max_pending: usize,
     task: impl FnOnce(Arc<Producer>, oneshot::Receiver<()>) -> F + Send + 'static,
 ) -> Result<Handle> {
     let handle = Handle(Rc::new(RefCell::new(None)));
@@ -218,8 +260,13 @@ fn start<F: Future<Output = ()>>(
         .build_threadsafe_function::<()>()
         .callee_handled::<true>()
         .build_callback(move |_| listener.next())?;
-    let (tx, queue) = mpsc::sync_channel(MAX_PENDING);
-    let producer = Arc::new(Producer { queue: tx, notify });
+    let (tx, queue) = mpsc::channel();
+    let permits = Arc::new(Semaphore::new(max_pending));
+    let producer = Arc::new(Producer {
+        queue: tx,
+        permits: permits.clone(),
+        notify,
+    });
     let (stop, cancel) = oneshot::channel();
     let worker = thread::Builder::new()
         .spawn(move || {
@@ -236,6 +283,7 @@ fn start<F: Future<Output = ()>>(
         .map_err(|e| Error::from_reason(e.to_string()))?;
     handle.0.replace(Some(Session {
         queue,
+        permits,
         stop,
         worker,
     }));
