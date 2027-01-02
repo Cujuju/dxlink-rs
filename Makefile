@@ -76,7 +76,7 @@ fix:
 	cargo fix --allow-staged --allow-dirty
 
 .PHONY: pre-push
-pre-push: fix fmt lint-fix test readme
+pre-push: fix fmt lint-fix test
 
 .PHONY: doc
 doc:
@@ -84,7 +84,7 @@ doc:
 	cargo clippy -- -W missing-docs
 
 .PHONY: publish
-publish: readme coverage
+publish: coverage
 	cargo login ${CARGO_REGISTRY_TOKEN}
 	cargo package
 	cargo publish
@@ -131,14 +131,6 @@ git-log:
 .PHONY: create-doc
 create-doc:
 	cargo doc --no-deps --document-private-items
-
-.PHONY: readme
-readme: check-cargo-readme create-doc
-	cargo readme > README.md
-
-.PHONY: check-cargo-readme
-check-cargo-readme:
-	@command -v cargo-readme > /dev/null || (echo "Installing cargo-readme..."; cargo install cargo-readme)
 
 .PHONY: check-spanish
 check-spanish:

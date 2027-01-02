@@ -15,8 +15,12 @@
 //! Import it as `dxlink_rs`.
 //!
 //! This project began as a fork of [joaquinbejar/DXlink](https://github.com/joaquinbejar/DXlink),
-//! published as the `dxlink` crate. To move from `dxlink` 0.3, see
-//! [docs/migration-0.4.md](https://github.com/Cujuju/dxlink-rs/blob/main/docs/migration-0.4.md).
+//! published as the `dxlink` crate.
+//!
+//! - **Parity contract:** [docs/official-parity.md](https://github.com/Cujuju/dxlink-rs/blob/main/docs/official-parity.md)
+//! - **Performance & benchmarks:** [docs/performance.md](https://github.com/Cujuju/dxlink-rs/blob/main/docs/performance.md)
+//! - **Node.js / TypeScript bindings:** [bindings/node/README.md](https://github.com/Cujuju/dxlink-rs/blob/main/bindings/node/README.md)
+//! - **Migrating from `dxlink` 0.3:** [docs/migration-0.4.md](https://github.com/Cujuju/dxlink-rs/blob/main/docs/migration-0.4.md)
 //!
 //! ## Changes in 0.4.0-alpha.2
 //!
