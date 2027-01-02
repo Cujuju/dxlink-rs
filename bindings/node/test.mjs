@@ -6,6 +6,7 @@ import { setImmediate } from 'node:timers/promises'
 import { Worker } from 'node:worker_threads'
 import { openSession, openFeed } from './index.js'
 import { handshake, parity, subscriptions } from './bench/fixture.mjs'
+import './bench/capture.test.mjs'
 
 const { WebSocketServer } = parity('ws')
 const schema = {
