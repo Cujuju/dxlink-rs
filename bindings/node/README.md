@@ -248,15 +248,45 @@ Each cell reports median **M events/s · p50 / p99 µs** (latency includes send-
 
 ### Running the loopback harness
 
-The harness uses `tests/parity`'s lockfile (`ws` and `@dxfeed/dxlink-api` 0.10.0). Set `BETA_MANIFEST` (required) to the absolute path of an existing `package.json` that resolves `@dxfeed/dxlink-websocket-client` 1.0.0-beta.4. No credentials or upstream connection are required.
+The harness uses `tests/parity`'s lockfile (`ws` and `@dxfeed/dxlink-api` 0.10.0). Set `BETA_MANIFEST` to the absolute path of an existing `package.json` that resolves `@dxfeed/dxlink-websocket-client` 1.0.0-beta.4 to include the `beta` client (when unset, `beta` is skipped). No credentials or upstream connection are required for synthetic mode.
 
 ```sh
 npm ci --prefix tests/parity
-export BETA_MANIFEST=/abs/path/to/package.json
+node bindings/node/build.mjs
+export BETA_MANIFEST=/abs/path/to/package.json   # optional
 node bindings/node/bench/run.mjs --smoke
 node bindings/node/bench/run.mjs > comparison.jsonl
 node bindings/node/bench/summary.mjs comparison.jsonl
 ```
+
+### Live wire capture & cross-OS replay (`dxlink-capture-v1`)
+
+Record a sanitized gzipped NDJSON wire capture (`<name>.ndjson.gz` + `<name>.manifest.json`) from the public demo or an authenticated `wss://` endpoint. Only `FEED_CONFIG` and `FEED_DATA` frames are recorded (`AUTH`, `AUTH_STATE`, tokens, and URLs with userinfo/query/fragments are rejected or stripped). Auth tokens are read from `DXLINK_API_TOKEN` only.
+
+```sh
+# macOS / Linux — record 60s of live wire traffic (defaults: SPY,QQQ,AAPL,MSFT,NVDA,TSLA,AMZN,META × Quote,Trade,Greeks,Summary)
+export DXLINK_API_TOKEN="..."   # omit for public demo
+node bindings/node/bench/record.mjs \
+  --url wss://demo.dxfeed.com/market-data/dxlink-ws \
+  --out captures/monday \
+  --duration 60
+
+# Replay the same capture on macOS or Linux (burst or paced)
+node bindings/node/bench/run.mjs --capture captures/monday.ndjson.gz --mode burst > mac-burst.jsonl
+node bindings/node/bench/run.mjs --capture captures/monday.ndjson.gz --mode paced --speed 1 > mac-paced.jsonl
+node bindings/node/bench/summary.mjs mac-burst.jsonl
+```
+
+```powershell
+# Windows (PowerShell) — build native addon + replay.exe, then replay the exact same capture
+npm ci --prefix tests/parity
+node bindings/node/build.mjs
+node bindings/node/bench/run.mjs --capture captures/monday.ndjson.gz --mode burst > win-burst.jsonl
+node bindings/node/bench/run.mjs --capture captures/monday.ndjson.gz --mode paced --speed 1 > win-paced.jsonl
+node bindings/node/bench/summary.mjs win-burst.jsonl
+```
+
+Every `run.mjs` JSONL stream begins with a `dxlink-bench-run-v1` metadata header record (OS, arch, CPU model, cores, Node/`rustc` versions, git SHA, capture SHA-256 or `"synthetic"`, mode, and load average).
 
 The loopback server replays deterministic single-kind `COMPACT` messages cycling `Quote`, `Trade`, and `Greeks` across 256 synthetic symbols in fresh client processes. Both Rust targets (`dxlink.node` and `bench/replay.rs`) build together in release mode. By default, `run.mjs` rotates every client through every position across 7 rounds at each width:
 
