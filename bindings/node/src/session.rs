@@ -6,6 +6,8 @@ pub(super) struct Options {
     token: String,
     #[serde(deserialize_with = "seconds")]
     keepalive: std::time::Duration,
+    #[serde(default, rename = "maxPending")]
+    pub(super) max_pending: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -32,6 +34,7 @@ pub(super) async fn run(
         keepalive_interval: options.keepalive,
         // The caller owns token refresh and replay.
         max_reconnect_attempts: Some(0),
+        connector_factory: producer.connector_factory(),
         ..Default::default()
     });
     client.add_error_listener(producer.errors());
@@ -86,7 +89,9 @@ pub(super) async fn run(
             }));
             let data = producer.clone();
             feed.add_event_listener(Box::new(move |events| {
-                let groups = events.chunk_by(values::same_layout).map(Packed::new);
+                let groups = events
+                    .chunk_by(values::same_layout)
+                    .map(|rows| Packed::new(rows, false));
                 data.send(Delivery::Batch(Some(id), groups.collect()));
             }));
             feed.configure(FeedAcceptConfig {

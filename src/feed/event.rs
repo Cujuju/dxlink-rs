@@ -151,6 +151,11 @@ impl FeedEvent {
         self.row.parts().0
     }
 
+    /// Returns the field names in wire order.
+    pub fn field_names(&self) -> &[String] {
+        self.row.parts().1
+    }
+
     /// Returns the `eventSymbol` field when present and a string.
     pub fn event_symbol(&self) -> Option<&str> {
         self.get_str("eventSymbol")
@@ -187,6 +192,11 @@ impl FeedEvent {
     pub fn iter(&self) -> impl Iterator<Item = (&str, &Value)> {
         let (_, names, values) = self.row.parts();
         names.iter().map(String::as_str).zip(values.iter())
+    }
+
+    /// Iterates over the received values in wire order.
+    pub fn values(&self) -> impl Iterator<Item = &Value> {
+        self.row.parts().2.iter()
     }
 }
 

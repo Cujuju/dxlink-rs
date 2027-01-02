@@ -407,3 +407,60 @@ async fn stop_inside_message_listener_suppresses_following_messages() {
 
     server.abort();
 }
+
+#[tokio::test]
+async fn inbound_permits_pause_reads_without_blocking_outbound_or_stop() {
+    let (server_rx_tx, mut server_rx_rx) = mpsc::unbounded_channel::<String>();
+    let (url, server) = start_ws_server(move |mut ws| {
+        let server_rx_tx = server_rx_tx.clone();
+        async move {
+            let _ = ws
+                .send(Message::Text(r#"{"type":"FIRST","channel":0}"#.into()))
+                .await;
+            let _ = ws
+                .send(Message::Text(r#"{"type":"SECOND","channel":0}"#.into()))
+                .await;
+            while let Some(Ok(msg)) = ws.next().await {
+                if let Message::Text(text) = msg {
+                    let _ = server_rx_tx.send(text.to_string());
+                } else if matches!(msg, Message::Close(_)) {
+                    break;
+                }
+            }
+        }
+    })
+    .await;
+
+    let permits = Arc::new(tokio::sync::Semaphore::new(0));
+    let connector = DefaultWebSocketConnector::new(&url).with_inbound_permits(Arc::clone(&permits));
+    let (open_tx, mut open_rx) = mpsc::unbounded_channel();
+    let (msg_tx, mut msg_rx) = mpsc::unbounded_channel();
+    connector.set_open_listener(Box::new(move || {
+        let _ = open_tx.send(());
+    }));
+    connector.set_message_listener(Box::new(move |msg| {
+        let _ = msg_tx.send(msg.message_type);
+    }));
+
+    connector.start().expect("start");
+    recv_timeout(&mut open_rx, IO_TIMEOUT).await;
+
+    // Outbound frames must still flush while inbound reads are paused at 0 permits.
+    connector.send_message(&wire("KEEPALIVE", 0, json!({})));
+    let outbound = recv_timeout(&mut server_rx_rx, IO_TIMEOUT).await;
+    assert!(outbound.contains("KEEPALIVE"));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), msg_rx.recv())
+            .await
+            .is_err(),
+        "inbound reads should stay paused while permits == 0"
+    );
+
+    // Releasing a permit unblocks inbound reads immediately.
+    permits.add_permits(1);
+    assert_eq!(recv_timeout(&mut msg_rx, IO_TIMEOUT).await, "FIRST");
+    assert_eq!(recv_timeout(&mut msg_rx, IO_TIMEOUT).await, "SECOND");
+
+    connector.stop();
+    server.abort();
+}

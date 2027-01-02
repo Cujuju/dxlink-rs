@@ -19,6 +19,7 @@ export interface FeedOptions {
   contract?: 'AUTO' | 'HISTORY' | 'TICKER' | 'STREAM'
   subscriptions: readonly { type: string, symbol: string, fromTime?: number, source?: string }[]
   fields?: Record<string, readonly string[]>
+  maxPending?: number
 }
 export interface Feed { close(): void }
 type Failure = (error: Error) => void
@@ -34,7 +35,7 @@ export interface Session extends Feed {
   command(change: SessionCommand): void
 }
 export function openSession(
-  options: { url: string, token: string, keepalive: number },
+  options: { url: string, token: string, keepalive: number, maxPending?: number },
   receive: (...args: [signal: string] | [id: number, events: FeedEvent[]]) => void,
   fail: Failure,
 ): Session

@@ -2,7 +2,7 @@
 use super::{Delivery, FeedEvent};
 use napi::{
     Env, Error, JsValue, Result,
-    bindgen_prelude::{Float64ArraySlice, Null, Object, ToNapiValue, Unknown},
+    bindgen_prelude::{Float64ArraySlice, Null, Object, ToNapiValue, Uint32ArraySlice, Unknown},
     check_status, sys,
 };
 use serde_json::Value;
@@ -13,21 +13,18 @@ pub(super) fn same_layout(a: &FeedEvent, b: &FeedEvent) -> bool {
     if a.event_type() != b.event_type() {
         return false;
     }
-    let mut right = b.iter();
-    for (left, _) in a.iter() {
-        let Some((name, _)) = right.next() else {
-            return false;
-        };
-        if !ptr::eq(left, name) && left != name {
-            return false;
-        }
-    }
-    right.next().is_none()
+    let left = a.field_names();
+    let right = b.field_names();
+    (ptr::eq(left.as_ptr(), right.as_ptr()) && left.len() == right.len()) || left == right
 }
 
 // NUL-free strings cross as a constant or one joined column. All other values
 // retain the original JSON representation, including strings containing NUL.
 const SEPARATOR: &str = "\0";
+// Avoid sparse-overlay object overhead on tiny batches.
+const SPARSE_MIN_ROWS: usize = 16;
+// Demote a sparse numeric column to Other once more than 1/4 of rows are non-numeric.
+const SPARSE_MAX_DENOM: usize = 4;
 
 enum Names {
     Joined(String),
@@ -35,22 +32,154 @@ enum Names {
 }
 
 enum Column {
-    Numeric,
+    Numeric(Vec<f64>),
+    SparseNumeric {
+        values: Vec<f64>,
+        indices: Vec<u32>,
+        overrides: Vec<Value>,
+    },
     Constant(String),
     Strings(String),
     Other(Vec<Value>),
 }
 
 impl Column {
-    fn classify(&mut self, value: &Value, len: usize) {
-        match (&*self, value) {
-            (Self::Other(_), _) | (Self::Numeric, Value::Number(_)) => (),
-            (Self::Constant(first), Value::String(s)) if first == s => (),
-            (Self::Strings(_), Value::String(s)) if !s.contains(SEPARATOR) => (),
-            (Self::Constant(_), Value::String(s)) if !s.contains(SEPARATOR) => {
-                *self = Self::Strings(String::new());
+    fn first(value: &Value, len: usize) -> Self {
+        match value {
+            Value::Number(n) if n.as_f64().is_some() => {
+                let mut values = Vec::with_capacity(len);
+                values.push(n.as_f64().unwrap());
+                Self::Numeric(values)
             }
-            _ => *self = Self::Other(Vec::with_capacity(len)),
+            Value::String(s) if !s.contains(SEPARATOR) => Self::Constant(s.clone()),
+            _ => {
+                let mut items = Vec::with_capacity(len);
+                items.push(value.clone());
+                Self::Other(items)
+            }
+        }
+    }
+
+    fn push(&mut self, index: usize, value: &Value, len: usize) {
+        match self {
+            Self::Numeric(values) => {
+                if let Some(n) = value.as_f64() {
+                    values.push(n);
+                } else if len >= SPARSE_MIN_ROWS {
+                    let mut values = std::mem::take(values);
+                    values.push(0.0);
+                    *self = Self::SparseNumeric {
+                        values,
+                        indices: vec![index as u32],
+                        overrides: vec![value.clone()],
+                    };
+                } else {
+                    let mut items = Vec::with_capacity(len);
+                    for v in std::mem::take(values) {
+                        items.push(Value::from(v));
+                    }
+                    items.push(value.clone());
+                    *self = Self::Other(items);
+                }
+            }
+            Self::SparseNumeric {
+                values,
+                indices,
+                overrides,
+            } => {
+                if let Some(n) = value.as_f64() {
+                    values.push(n);
+                } else if indices.len() + 1 > len / SPARSE_MAX_DENOM {
+                    let mut items = Vec::with_capacity(len);
+                    for v in std::mem::take(values) {
+                        items.push(Value::from(v));
+                    }
+                    for (idx, val) in std::mem::take(indices)
+                        .into_iter()
+                        .zip(std::mem::take(overrides))
+                    {
+                        items[idx as usize] = val;
+                    }
+                    items.push(value.clone());
+                    *self = Self::Other(items);
+                } else {
+                    values.push(0.0);
+                    indices.push(index as u32);
+                    overrides.push(value.clone());
+                }
+            }
+            Self::Constant(first) => match value {
+                Value::String(s) if first == s => (),
+                Value::String(s) if !s.contains(SEPARATOR) => {
+                    let mut joined = String::with_capacity((first.len() + SEPARATOR.len()) * len);
+                    for i in 0..index {
+                        if i != 0 {
+                            joined.push_str(SEPARATOR);
+                        }
+                        joined.push_str(first);
+                    }
+                    joined.push_str(SEPARATOR);
+                    joined.push_str(s);
+                    *self = Self::Strings(joined);
+                }
+                Value::Number(n)
+                    if n.as_f64().is_some()
+                        && len >= SPARSE_MIN_ROWS
+                        && index <= len / SPARSE_MAX_DENOM =>
+                {
+                    let first = std::mem::take(first);
+                    let mut values = Vec::with_capacity(len);
+                    values.resize(index, 0.0);
+                    values.push(n.as_f64().unwrap());
+                    let indices = (0..index as u32).collect();
+                    let overrides = vec![Value::String(first); index];
+                    *self = Self::SparseNumeric {
+                        values,
+                        indices,
+                        overrides,
+                    };
+                }
+                _ => {
+                    let mut items = Vec::with_capacity(len);
+                    let first = Value::String(std::mem::take(first));
+                    items.resize(index, first);
+                    items.push(value.clone());
+                    *self = Self::Other(items);
+                }
+            },
+            Self::Strings(joined) => match value {
+                Value::String(s) if !s.contains(SEPARATOR) => {
+                    joined.push_str(SEPARATOR);
+                    joined.push_str(s);
+                }
+                _ => {
+                    let joined = std::mem::take(joined);
+                    let mut items = Vec::with_capacity(len);
+                    items.extend(joined.split(SEPARATOR).map(|s| Value::String(s.to_owned())));
+                    items.push(value.clone());
+                    *self = Self::Other(items);
+                }
+            },
+            Self::Other(items) => {
+                if let Some(n) = value.as_f64()
+                    && len >= SPARSE_MIN_ROWS
+                    && index <= len / SPARSE_MAX_DENOM
+                    && items.len() == index
+                {
+                    let overrides = std::mem::take(items);
+                    let mut values = Vec::with_capacity(len);
+                    values.resize(index, 0.0);
+                    values.push(n);
+                    let indices = (0..index as u32).collect();
+                    *self = Self::SparseNumeric {
+                        values,
+                        indices,
+                        overrides,
+                    };
+                } else {
+                    items.push(value.clone());
+                }
+            }
         }
     }
 }
@@ -64,55 +193,55 @@ pub(super) struct Packed {
 }
 
 impl Packed {
-    pub(super) fn new(rows: &[FeedEvent]) -> Self {
+    pub(super) fn new(rows: &[FeedEvent], row_major: bool) -> Self {
+        let len = rows.len();
         let first = &rows[0];
-        let mut fields = Vec::new();
-        let mut columns = Vec::new();
-        for (key, value) in first.iter() {
-            fields.push(key);
-            columns.push(match value {
-                Value::Number(_) => Column::Numeric,
-                Value::String(s) if !s.contains(SEPARATOR) => Column::Constant(s.clone()),
-                _ => Column::Other(Vec::with_capacity(rows.len())),
-            });
-        }
-        let fields = if fields.is_empty() || fields.iter().any(|s| s.contains(SEPARATOR)) {
-            Names::List(fields.into_iter().map(str::to_owned).collect())
+        let names = first.field_names();
+        let fields = if names.is_empty() || names.iter().any(|s| s.contains(SEPARATOR)) {
+            Names::List(names.to_vec())
         } else {
-            Names::Joined(fields.join(SEPARATOR))
+            Names::Joined(names.join(SEPARATOR))
         };
-        // Mixed columns retain all values, including null and special strings.
-        for row in &rows[1..] {
-            for (column, (_, value)) in columns.iter_mut().zip(row.iter()) {
-                column.classify(value, rows.len());
+        let mut columns: Vec<Column> = first
+            .values()
+            .map(|value| Column::first(value, len))
+            .collect();
+        for (index, row) in rows.iter().enumerate().skip(1) {
+            for (column, value) in columns.iter_mut().zip(row.values()) {
+                column.push(index, value, len);
             }
         }
-        let width = columns
-            .iter()
-            .filter(|c| matches!(c, Column::Numeric))
-            .count();
-        let mut values = Vec::with_capacity(width * rows.len());
-        for (index, row) in rows.iter().enumerate() {
-            for (column, (_, value)) in columns.iter_mut().zip(row.iter()) {
-                match column {
-                    Column::Numeric => values.push(value.as_f64().unwrap()),
-                    Column::Constant(_) => (),
-                    Column::Strings(joined) => {
-                        if index != 0 {
-                            joined.push_str(SEPARATOR);
-                        }
-                        joined.push_str(value.as_str().unwrap());
+        let values = if row_major || len < SPARSE_MIN_ROWS {
+            let numeric_cols: Vec<Vec<f64>> = columns
+                .iter_mut()
+                .filter_map(|c| match c {
+                    Column::Numeric(v) => Some(std::mem::take(v)),
+                    _ => None,
+                })
+                .collect();
+            let width = numeric_cols.len();
+            if width == 1 {
+                numeric_cols.into_iter().next().unwrap()
+            } else if width > 1 {
+                let mut out = Vec::with_capacity(width * len);
+                for row in 0..len {
+                    for col in &numeric_cols {
+                        out.push(col[row]);
                     }
-                    Column::Other(items) => items.push(value.clone()),
                 }
+                out
+            } else {
+                Vec::new()
             }
-        }
+        } else {
+            Vec::new()
+        };
         Self {
             kind: first.event_type().into(),
             fields,
             columns,
             values,
-            len: rows.len(),
+            len,
         }
     }
 }
@@ -231,7 +360,21 @@ impl Packed {
         for (i, column) in self.columns.into_iter().enumerate() {
             let slot = HEADER + i as u32;
             match column {
-                Column::Numeric => (),
+                Column::Numeric(values) if values.is_empty() => (),
+                Column::Numeric(values) => {
+                    group.set(slot, Float64ArraySlice::copy_from(env, values)?)?;
+                }
+                Column::SparseNumeric {
+                    values,
+                    indices,
+                    overrides,
+                } => {
+                    let mut obj = Object::new(env)?;
+                    obj.set("f", Float64ArraySlice::copy_from(env, values)?)?;
+                    obj.set("i", Uint32ArraySlice::copy_from(env, indices)?)?;
+                    obj.set("o", array(env, &overrides, |v| field(env, v))?)?;
+                    group.set(slot, obj)?;
+                }
                 Column::Constant(s) | Column::Strings(s) => group.set(slot, s)?,
                 Column::Other(items) => group.set(slot, array(env, &items, |v| field(env, v))?)?,
             }

@@ -234,10 +234,31 @@ pub(crate) fn on_keepalive_timeout(weak: &Weak<ClientInner>, epoch: u64) {
 pub(crate) fn on_dead_peer_timeout(weak: &Weak<ClientInner>, epoch: u64) {
     let Some(inner) = weak.upgrade() else { return };
     inner.dispatcher.transact(|s, effects| {
-        if s.epoch != epoch || s.connector.is_none() {
+        let Some(connector) = s.connector.as_ref() else {
+            return;
+        };
+        if s.epoch != epoch {
             return;
         }
         let now = (inner.clock)();
+        if connector.is_inbound_paused() {
+            // Inbound reads are paused for local backpressure; do not count paused time
+            // as peer silence and allow a full timeout window after resuming.
+            s.last_received_at = Some(now);
+            let remaining = s.server_keepalive_timeout.max(MIN_DEAD_PEER_CHECK_DELAY);
+            let weak = Arc::downgrade(&inner);
+            schedule_timer(
+                effects,
+                &inner,
+                epoch,
+                remaining,
+                TIMER_DEAD_PEER,
+                move || {
+                    on_dead_peer_timeout(&weak, epoch);
+                },
+            );
+            return;
+        }
         let elapsed = s
             .last_received_at
             .map_or(Duration::ZERO, |t| now.saturating_sub(t));
